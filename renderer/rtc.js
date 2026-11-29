@@ -88,7 +88,7 @@ class VoiceRoom {
     const state = this.ch.presenceState();
     this.info = new Map();
     for (const [key, metas] of Object.entries(state)) {
-      if (metas.length) this.info.set(key, metas[metas.length - 1]);
+      if (metas.length) this.info.set(key, metas.reduce((a, b) => ((b.at || 0) >= (a.at || 0) ? b : a)));
     }
     for (const id of this.info.keys()) {
       if (id === this.userId) continue;

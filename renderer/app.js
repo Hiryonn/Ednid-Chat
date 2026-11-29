@@ -629,16 +629,23 @@ function startPresence() {
     .on('presence', { event: 'sync' }, () => {
       const st = S.presenceCh.presenceState();
       S.presence = new Map();
-      for (const [k, metas] of Object.entries(st)) if (metas.length) S.presence.set(k, metas[metas.length - 1]);
+      for (const [k, metas] of Object.entries(st)) if (metas.length) S.presence.set(k, newestMeta(metas));
       ensureProfiles([...S.presence.keys()]).then(onPresenceChanged);
     })
     .subscribe(status => { if (status === 'SUBSCRIBED') trackPresence(); });
+}
+
+/* Une même personne peut avoir plusieurs entrées (reconnexion, ancienne session
+   pas encore expirée) : on garde toujours la plus récente. */
+function newestMeta(metas) {
+  return metas.reduce((a, b) => ((b.at || 0) >= (a.at || 0) ? b : a));
 }
 
 function trackPresence() {
   if (!S.presenceCh) return;
   const r = S.voice && S.voice.room;
   S.presenceCh.track({
+    at: Date.now(),
     status: settings.status,
     voice: S.voice && !S.voice.connecting ? {
       room: S.voice.roomId,
@@ -668,9 +675,21 @@ const onPresenceChanged = (() => {
 })();
 
 function voiceUsers(roomId) {
-  const out = [];
-  for (const [uid, m] of S.presence) if (m.voice && m.voice.room === roomId) out.push({ id: uid, ...m.voice });
-  return out;
+  const live = S.voice && S.voice.roomId === roomId && !S.voice.connecting ? S.voice.room : null;
+  const out = new Map();
+  for (const [uid, m] of S.presence) {
+    if (!m.voice || m.voice.room !== roomId) continue;
+    // Pour soi-même, on sait mieux que le serveur si on est dans ce salon
+    if (uid === S.me.id && (!S.voice || S.voice.roomId !== roomId)) continue;
+    out.set(uid, { id: uid, ...m.voice });
+  }
+  // Salon où l'on est connecté : la liste réelle des participants fait foi
+  if (live) {
+    for (const p of live.participants()) {
+      out.set(p.id, { id: p.id, room: roomId, muted: p.muted, deafened: p.deafened, video: !!p.camera, screen: !!p.screen });
+    }
+  }
+  return [...out.values()];
 }
 
 /* ------------------------------ Vocal --------------------------------- */
