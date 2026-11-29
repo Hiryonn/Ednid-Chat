@@ -1,7 +1,7 @@
 {
   "name": "ednid-chat",
   "productName": "Ednid Chat",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Messagerie façon Discord : serveurs, salons texte et vocaux, messages privés, amis, vidéo et partage d'écran.",
   "main": "main.js",
   "author": "Ednid Factory",
@@ -9,7 +9,7 @@
   "scripts": {
     "postinstall": "node scripts/copy-vendor.js",
     "start": "electron .",
-    "dist": "electron-builder --win portable --x64 --publish never"
+    "dist": "electron-builder --win dir --x64 --publish never"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.49.4"
@@ -24,7 +24,6 @@
     "copyright": "© Ednid Factory",
     "directories": { "buildResources": "build", "output": "dist" },
     "files": ["main.js", "preload.js", "renderer/**", "assets/**", "!node_modules/**/*"],
-    "win": { "target": ["portable"], "icon": "build/icon.ico" },
-    "portable": { "artifactName": "Ednid-Chat-Portable.exe" }
+    "win": { "target": ["dir"], "icon": "build/icon.ico" }
   }
 }

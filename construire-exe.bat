@@ -5,8 +5,8 @@ where npm >nul 2>nul || (echo Node.js est introuvable. Telecharge-le sur https:/
 echo Installation des dependances...
 call npm install || (pause & exit /b 1)
 echo Construction du .exe...
-call npx electron-builder --win portable --x64 --publish never || (pause & exit /b 1)
+call npx electron-builder --win dir --x64 --publish never || (pause & exit /b 1)
 echo.
-echo Termine ! Le .exe est dans le dossier dist
-start "" "%~dp0dist"
+echo Termine ! Le logiciel est dans dist\win-unpacked
+start "" "%~dp0dist\win-unpacked"
 pause

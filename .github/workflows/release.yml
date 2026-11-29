@@ -1,7 +1,7 @@
-# Quand tu pousses un tag v1.0.0, v1.0.1… GitHub construit Ednid Chat
-# et publie Ednid-Chat-Portable.exe dans une Release.
-# Le launcher Ednid Factory le télécharge depuis :
-#   https://github.com/Hiryonn/Ednid-Chat/releases/latest/download/Ednid-Chat-Portable.exe
+# Quand tu publies une version (tag v1.0.0, v1.0.1…), GitHub construit Ednid Chat
+# et publie Ednid-Chat-win.zip dans la Release : le dossier complet du logiciel
+# (le .exe avec toutes ses DLL), que le launcher Ednid Factory décompresse.
+#   https://github.com/Hiryonn/Ednid-Chat/releases/latest/download/Ednid-Chat-win.zip
 name: Release Ednid Chat
 
 on:
@@ -24,14 +24,18 @@ jobs:
 
       - run: npm install
 
-      - run: npx electron-builder --win portable --x64 --publish never
+      - run: npx electron-builder --win dir --x64 --publish never
+
+      - name: Créer le zip du logiciel
+        shell: pwsh
+        run: Compress-Archive -Path dist/win-unpacked/* -DestinationPath dist/Ednid-Chat-win.zip -Force
 
       - uses: actions/upload-artifact@v4
         with:
           name: Ednid-Chat-Windows
-          path: dist/Ednid-Chat-Portable.exe
+          path: dist/Ednid-Chat-win.zip
 
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/v')
         with:
-          files: dist/Ednid-Chat-Portable.exe
+          files: dist/Ednid-Chat-win.zip

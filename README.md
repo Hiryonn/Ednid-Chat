@@ -55,7 +55,7 @@ git tag v1.0.0
 git push --tags
 ```
 
-3. GitHub construit `Ednid-Chat-Portable.exe` et le publie dans *Releases* (environ 5 minutes, suivi dans l'onglet *Actions*). Le launcher Ednid Factory le propose ensuite dans la boutique.
+3. GitHub construit `Ednid-Chat-win.zip` (le dossier complet du logiciel) et le publie dans *Releases* (environ 5 minutes, suivi dans l'onglet *Actions*). Le launcher Ednid Factory le propose ensuite dans la boutique.
 
 ### Publier une mise à jour
 
