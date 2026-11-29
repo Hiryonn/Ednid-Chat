@@ -1,0 +1,138 @@
+'use strict';
+const { app, BrowserWindow, session, desktopCapturer, ipcMain, shell, Tray, Menu, nativeImage } = require('electron');
+const path = require('path');
+
+let win = null;
+let tray = null;
+let quitting = false;
+let pendingPick = null;
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => showWindow());
+}
+
+app.setAppUserModelId('com.ednidfactory.chat');
+
+function iconPath() {
+  return path.join(__dirname, 'assets', 'icon.png');
+}
+
+function showWindow() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    minWidth: 960,
+    minHeight: 580,
+    backgroundColor: '#1a1b20',
+    autoHideMenuBar: true,
+    title: 'Ednid Chat',
+    icon: iconPath(),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
+  });
+  win.removeMenu();
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+
+  // Les liens s'ouvrent dans le navigateur, jamais dans l'appli
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('file://')) {
+      e.preventDefault();
+      if (/^https?:\/\//.test(url)) shell.openExternal(url);
+    }
+  });
+
+  // Fermer la fenêtre = réduire dans la zone de notification (comme Discord)
+  win.on('close', e => {
+    if (!quitting) {
+      e.preventDefault();
+      win.hide();
+    }
+  });
+  win.on('focus', () => win.flashFrame(false));
+}
+
+function createTray() {
+  const img = nativeImage.createFromPath(iconPath()).resize({ width: 16, height: 16 });
+  tray = new Tray(img);
+  tray.setToolTip('Ednid Chat');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Ouvrir Ednid Chat', click: showWindow },
+    { type: 'separator' },
+    { label: 'Quitter', click: () => { quitting = true; app.quit(); } },
+  ]));
+  tray.on('click', showWindow);
+}
+
+app.whenReady().then(() => {
+  const ses = session.defaultSession;
+  const allowed = new Set(['media', 'notifications', 'display-capture', 'clipboard-sanitized-write', 'fullscreen', 'speaker-selection']);
+  ses.setPermissionRequestHandler((_wc, permission, callback) => callback(allowed.has(permission)));
+  ses.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
+
+  // Partage d'écran : l'appli affiche son propre sélecteur d'écran / de fenêtre
+  ses.setDisplayMediaRequestHandler(async (_request, callback) => {
+    try {
+      const sources = await desktopCapturer.getSources({
+        types: ['screen', 'window'],
+        thumbnailSize: { width: 320, height: 180 },
+        fetchWindowIcons: true,
+      });
+      const list = sources.map(s => ({
+        id: s.id,
+        name: s.name,
+        thumb: s.thumbnail.isEmpty() ? null : s.thumbnail.toDataURL(),
+        icon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : null,
+        screen: s.id.startsWith('screen'),
+      }));
+      if (pendingPick) pendingPick(null);
+      const choice = await new Promise(resolve => {
+        pendingPick = resolve;
+        win.webContents.send('screen-pick', list);
+      });
+      pendingPick = null;
+      const src = choice && sources.find(s => s.id === choice.id);
+      if (!src) return callback({});
+      const streams = { video: src };
+      if (choice.audio && process.platform === 'win32') streams.audio = 'loopback';
+      callback(streams);
+    } catch (err) {
+      console.error(err);
+      callback({});
+    }
+  });
+
+  ipcMain.on('screen-picked', (_e, choice) => {
+    if (pendingPick) pendingPick(choice);
+  });
+  ipcMain.on('flash', () => {
+    if (win && !win.isFocused()) win.flashFrame(true);
+  });
+  ipcMain.on('show', showWindow);
+  ipcMain.on('quit', () => { quitting = true; app.quit(); });
+  ipcMain.handle('version', () => app.getVersion());
+
+  createWindow();
+  createTray();
+});
+
+app.on('before-quit', () => { quitting = true; });
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});

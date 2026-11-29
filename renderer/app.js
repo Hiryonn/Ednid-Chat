@@ -1,0 +1,978 @@
+'use strict';
+/* =====================================================================
+ *  Ednid Chat — cœur de l'appli : connexion, données, temps réel, vocal
+ * ===================================================================== */
+
+/* ------------------------------ Réglages ------------------------------ */
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem('ec:' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('ec:' + k, JSON.stringify(v)); } catch { /* */ } },
+};
+
+const settings = Object.assign({
+  micId: '', speakerId: '', camId: '',
+  noiseSuppression: true, echoCancellation: true, autoGain: true,
+  notifications: true, sounds: true,
+  status: 'online',
+  volumes: {},
+}, LS.get('settings', {}));
+function saveSettings() { LS.set('settings', settings); Sounds.setEnabled(settings.sounds); }
+Sounds.setEnabled(settings.sounds);
+
+function audioConstraints() {
+  const a = {
+    echoCancellation: settings.echoCancellation,
+    noiseSuppression: settings.noiseSuppression,
+    autoGainControl: settings.autoGain,
+  };
+  if (settings.micId) a.deviceId = { exact: settings.micId };
+  return a;
+}
+
+function getConfig() {
+  const base = window.EDNID_CONFIG || {};
+  if (base.supabaseUrl && base.supabaseAnonKey) return { ...base, baked: true };
+  const saved = LS.get('config', null);
+  if (saved && saved.supabaseUrl && saved.supabaseAnonKey) return { ...base, ...saved, baked: false };
+  return null;
+}
+
+/* ------------------------------ État ---------------------------------- */
+let sb = null;
+let CFG = null;
+const S = {
+  me: null,
+  profiles: new Map(),
+  servers: [],
+  channels: new Map(),      // serverId -> salons
+  members: new Map(),       // serverId -> [userId]
+  friends: [],
+  threads: [],              // { id, other, last_message_at }
+  view: { kind: 'home', tab: 'online' },
+  lastChannel: LS.get('lastChannel', {}),
+  messages: new Map(),      // clé -> { list, loaded, hasMore, loading }
+  unread: new Set(),
+  mentions: new Set(),
+  presence: new Map(),      // userId -> meta
+  voice: null,
+  selfMuted: false,
+  selfDeafened: false,
+  typing: new Map(),        // userId -> timer (vue courante)
+  replyTo: null,
+  pendingFiles: [],
+  ignoredCalls: new Set(),
+  showMembers: LS.get('showMembers', true),
+  stageFocus: null,
+};
+const $ = sel => document.querySelector(sel);
+
+/* ------------------------------ Démarrage ----------------------------- */
+async function boot() {
+  CFG = getConfig();
+  if (!CFG) return showSetup();
+  if (!window.supabase || !window.supabase.createClient) {
+    $('#app').replaceChildren(h('div', { class: 'fatal' }, 'Bibliothèque Supabase manquante (renderer/vendor/supabase.js). Lance "npm install".'));
+    return;
+  }
+  sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, {
+    auth: { persistSession: true, autoRefreshToken: true, storageKey: 'ednid-chat-auth' },
+    realtime: { params: { eventsPerSecond: 20 } },
+  });
+  sb.auth.onAuthStateChange(event => {
+    if (event === 'SIGNED_OUT') location.reload();
+  });
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return showAuth();
+  try {
+    await startApp(session);
+  } catch (err) {
+    console.error(err);
+    $('#app').replaceChildren(h('div', { class: 'fatal' },
+      h('h2', null, 'Impossible de charger Ednid Chat'),
+      h('p', null, friendlyError(err)),
+      h('p', { class: 'muted' }, 'As-tu bien lancé le fichier supabase/schema.sql dans ton projet Supabase ?'),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', onclick: () => location.reload() }, 'Réessayer'),
+        h('button', { class: 'btn ghost', onclick: async () => { await sb.auth.signOut(); location.reload(); } }, 'Se déconnecter'))));
+  }
+}
+
+function friendlyError(err) {
+  const msg = (err && (err.message || err.error_description || err.toString())) || 'Erreur inconnue';
+  const map = [
+    [/Invalid login credentials/i, 'E-mail ou mot de passe incorrect.'],
+    [/Email not confirmed/i, "Ton adresse e-mail n'est pas encore confirmée : ouvre le lien reçu par e-mail."],
+    [/User already registered/i, 'Un compte existe déjà avec cet e-mail.'],
+    [/Password should be at least/i, 'Le mot de passe doit faire au moins 6 caractères.'],
+    [/Unable to validate email|invalid format/i, 'Adresse e-mail invalide.'],
+    [/rate limit/i, 'Trop de tentatives, réessaie dans quelques minutes.'],
+    [/Failed to fetch|NetworkError|network/i, 'Pas de connexion au serveur. Vérifie ta connexion internet.'],
+    [/Database error saving new user/i, "Ce nom d'utilisateur est peut-être déjà pris."],
+    [/duplicate key|23505/i, 'Cet élément existe déjà.'],
+    [/row-level security/i, "Tu n'as pas la permission de faire ça."],
+    [/Payload too large|exceeded the maximum/i, 'Fichier trop lourd (50 Mo maximum).'],
+  ];
+  for (const [re, fr] of map) if (re.test(msg)) return fr;
+  return msg;
+}
+
+/* ------------------------- Écran de configuration --------------------- */
+function showSetup() {
+  const url = h('input', { class: 'input', placeholder: 'https://xxxx.supabase.co' });
+  const key = h('textarea', { class: 'input', rows: 3, placeholder: 'eyJhbGciOi…' });
+  const err = h('div', { class: 'form-error' });
+  const save = () => {
+    const u = url.value.trim().replace(/\/+$/, '');
+    const k = key.value.trim();
+    if (!/^https:\/\/.+/.test(u) || k.length < 20) { err.textContent = "Colle l'URL et la clé anon de ton projet Supabase."; return; }
+    LS.set('config', { supabaseUrl: u, supabaseAnonKey: k });
+    location.reload();
+  };
+  $('#app').replaceChildren(h('div', { class: 'auth-wrap' }, h('div', { class: 'auth-card' },
+    h('div', { class: 'auth-logo' }, brandMark(56)),
+    h('h1', null, 'Configurer Ednid Chat'),
+    h('p', { class: 'muted' }, 'Indique le projet Supabase qui relie tes amis et toi (Project Settings → API).'),
+    h('label', null, 'URL du projet'), url,
+    h('label', null, 'Clé « anon public »'), key,
+    err,
+    h('button', { class: 'btn full', onclick: save }, 'Continuer'))));
+}
+
+function brandMark(size = 40) {
+  const el = h('div', { class: 'brand', style: { width: size + 'px', height: size + 'px' } });
+  el.innerHTML = `<svg viewBox="0 0 64 64" width="${size}" height="${size}"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b6cff"/><stop offset="1" stop-color="#5b3df5"/></linearGradient></defs><rect width="64" height="64" rx="18" fill="url(#bg)"/><path d="M17 20a6 6 0 0 1 6-6h18a6 6 0 0 1 6 6v14a6 6 0 0 1-6 6H31l-9 8v-8h1a6 6 0 0 1-6-6z" fill="#fff"/><rect x="24" y="21" width="16" height="3.5" rx="1.75" fill="#6a4cf7"/><rect x="24" y="28" width="11" height="3.5" rx="1.75" fill="#6a4cf7"/></svg>`;
+  return el;
+}
+
+/* ------------------------------ Connexion ----------------------------- */
+function showAuth(mode = 'login') {
+  const email = h('input', { class: 'input', type: 'email', placeholder: 'toi@exemple.fr', autocomplete: 'email' });
+  const pass = h('input', { class: 'input', type: 'password', placeholder: '••••••••', autocomplete: mode === 'login' ? 'current-password' : 'new-password' });
+  const uname = h('input', { class: 'input', placeholder: 'ex. hiryonn', maxlength: 32 });
+  const dname = h('input', { class: 'input', placeholder: 'Comment les autres te verront', maxlength: 32 });
+  const err = h('div', { class: 'form-error' });
+  const info = h('div', { class: 'form-info' });
+  const btn = h('button', { class: 'btn full', type: 'submit' }, mode === 'login' ? 'Se connecter' : 'Créer mon compte');
+
+  const submit = async e => {
+    e.preventDefault();
+    err.textContent = ''; info.textContent = '';
+    btn.disabled = true;
+    try {
+      if (mode === 'login') {
+        const { error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: pass.value });
+        if (error) throw error;
+        location.reload();
+      } else {
+        const u = uname.value.trim();
+        if (!/^[a-zA-Z0-9_.]{2,32}$/.test(u)) throw new Error("Nom d'utilisateur : 2 à 32 caractères, lettres, chiffres, _ et . uniquement.");
+        const { data: free, error: e1 } = await sb.rpc('username_available', { name: u });
+        if (e1) throw e1;
+        if (!free) throw new Error("Ce nom d'utilisateur est déjà pris.");
+        const { data, error } = await sb.auth.signUp({
+          email: email.value.trim(),
+          password: pass.value,
+          options: { data: { username: u, display_name: dname.value.trim() || u } },
+        });
+        if (error) throw error;
+        if (data.session) location.reload();
+        else info.textContent = 'Compte créé ! Ouvre le lien de confirmation reçu par e-mail, puis connecte-toi.';
+      }
+    } catch (ex) {
+      err.textContent = friendlyError(ex);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  const fields = mode === 'login'
+    ? [h('label', null, 'E-mail'), email, h('label', null, 'Mot de passe'), pass]
+    : [h('label', null, 'E-mail'), email, h('label', null, "Nom d'utilisateur"), uname,
+      h('label', null, "Nom d'affichage"), dname, h('label', null, 'Mot de passe'), pass];
+
+  $('#app').replaceChildren(h('div', { class: 'auth-wrap' },
+    h('form', { class: 'auth-card', onsubmit: submit },
+      h('div', { class: 'auth-logo' }, brandMark(56)),
+      h('h1', null, mode === 'login' ? 'Content de te revoir !' : 'Créer un compte'),
+      h('p', { class: 'muted' }, mode === 'login' ? 'Connecte-toi pour retrouver tes serveurs et tes amis.' : 'Rejoins tes amis sur Ednid Chat.'),
+      fields, err, info, btn,
+      h('p', { class: 'auth-switch' },
+        mode === 'login' ? 'Pas encore de compte ? ' : 'Déjà un compte ? ',
+        h('a', { href: '#', onclick: ev => { ev.preventDefault(); showAuth(mode === 'login' ? 'register' : 'login'); } },
+          mode === 'login' ? "S'inscrire" : 'Se connecter')))));
+  email.focus();
+}
+
+/* ------------------------------ Appli --------------------------------- */
+async function startApp(session) {
+  const uid = session.user.id;
+  let me = null;
+  for (let i = 0; i < 5 && !me; i++) {
+    const { data, error } = await sb.from('profiles').select('*').eq('id', uid).maybeSingle();
+    if (error) throw error;
+    me = data;
+    if (!me) await new Promise(r => setTimeout(r, 600));
+  }
+  if (!me) throw new Error('Profil introuvable.');
+  S.me = me;
+  S.profiles.set(me.id, me);
+
+  renderShell();
+  await Promise.all([loadServers(), loadFriends(), loadThreads()]);
+  subscribeDb();
+  startPresence();
+  if (window.ednid) window.ednid.onScreenPick(list => showScreenPicker(list));
+
+  window.addEventListener('focus', () => { clearUnread(currentKey()); renderRail(); renderSidebar(); });
+  window.addEventListener('online', () => { loadServers(); loadFriends(); loadThreads(); reloadCurrentMessages(); });
+  document.addEventListener('keydown', globalKeys);
+  if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+
+  go({ kind: 'home', tab: 'online' });
+}
+
+function globalKeys(e) {
+  if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); toggleMute(); }
+  if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'd') { e.preventDefault(); toggleDeafen(); }
+}
+
+/* ------------------------------ Profils ------------------------------- */
+async function ensureProfiles(ids) {
+  const missing = [...new Set(ids)].filter(id => id && !S.profiles.has(id));
+  if (!missing.length) return;
+  for (let i = 0; i < missing.length; i += 100) {
+    const { data } = await sb.from('profiles').select('*').in('id', missing.slice(i, i + 100));
+    for (const p of data || []) S.profiles.set(p.id, p);
+  }
+}
+function profile(id) {
+  return S.profiles.get(id) || { id, username: 'inconnu', display_name: 'Utilisateur', avatar_url: null, status_text: '' };
+}
+function nameOf(id) {
+  const p = profile(id);
+  return p.display_name || p.username;
+}
+function statusOf(id) {
+  const m = S.presence.get(id);
+  return m ? (m.status || 'online') : 'offline';
+}
+const STATUS_LABEL = { online: 'En ligne', idle: 'Absent', dnd: 'Ne pas déranger', offline: 'Hors ligne' };
+
+/* ------------------------------ Données ------------------------------- */
+async function loadServers() {
+  const { data: mem, error } = await sb.from('server_members').select('server_id, joined_at').eq('user_id', S.me.id).order('joined_at');
+  if (error) throw error;
+  const ids = (mem || []).map(r => r.server_id);
+  if (!ids.length) {
+    S.servers = [];
+    S.channels.clear();
+  } else {
+    const [{ data: servers }, { data: channels }] = await Promise.all([
+      sb.from('servers').select('*').in('id', ids),
+      sb.from('channels').select('*').in('server_id', ids).order('position').order('created_at'),
+    ]);
+    const order = new Map(ids.map((id, i) => [id, i]));
+    S.servers = (servers || []).sort((a, b) => order.get(a.id) - order.get(b.id));
+    S.channels.clear();
+    for (const c of channels || []) {
+      if (!S.channels.has(c.server_id)) S.channels.set(c.server_id, []);
+      S.channels.get(c.server_id).push(c);
+    }
+  }
+  if (S.view.kind === 'server') {
+    if (!S.servers.some(s => s.id === S.view.serverId)) go({ kind: 'home', tab: 'online' });
+    else if (S.view.channelId && !channelById(S.view.channelId)) openServer(S.view.serverId);
+  }
+  renderRail();
+  renderSidebar();
+}
+
+async function loadMembers(serverId) {
+  const { data } = await sb.from('server_members').select('user_id').eq('server_id', serverId);
+  const ids = (data || []).map(r => r.user_id);
+  await ensureProfiles(ids);
+  S.members.set(serverId, ids);
+  if (S.view.kind === 'server' && S.view.serverId === serverId) renderMembers();
+}
+
+async function loadFriends() {
+  const { data } = await sb.from('friendships').select('*').order('created_at');
+  S.friends = data || [];
+  await ensureProfiles(S.friends.flatMap(f => [f.requester, f.addressee]));
+  renderRail();
+  renderSidebar();
+  refreshHome();
+}
+function refreshHome() {
+  if (S.view.kind === 'home' && S.view.tab !== 'add') renderMain();
+}
+
+async function loadThreads() {
+  const { data: threads } = await sb.from('dm_threads').select('id, last_message_at');
+  const ids = (threads || []).map(t => t.id);
+  let others = [];
+  if (ids.length) {
+    const { data } = await sb.from('dm_members').select('thread_id, user_id').in('thread_id', ids).neq('user_id', S.me.id);
+    others = data || [];
+  }
+  await ensureProfiles(others.map(o => o.user_id));
+  const byThread = new Map(others.map(o => [o.thread_id, o.user_id]));
+  S.threads = (threads || [])
+    .filter(t => byThread.has(t.id))
+    .map(t => ({ id: t.id, other: byThread.get(t.id), last_message_at: t.last_message_at }))
+    .sort((a, b) => new Date(b.last_message_at) - new Date(a.last_message_at));
+  renderSidebar();
+  renderRail();
+  checkIncomingCalls();
+}
+
+function friendOf(f) { return f.requester === S.me.id ? f.addressee : f.requester; }
+function friendship(userId) { return S.friends.find(f => friendOf(f) === userId); }
+function channelById(id) {
+  for (const list of S.channels.values()) { const c = list.find(x => x.id === id); if (c) return c; }
+  return null;
+}
+function serverById(id) { return S.servers.find(s => s.id === id); }
+function threadById(id) { return S.threads.find(t => t.id === id); }
+
+/* ------------------------------ Messages ------------------------------ */
+function currentKey() {
+  if (S.view.kind === 'dm') return 't:' + S.view.threadId;
+  if (S.view.kind === 'server' && S.view.channelId) {
+    const c = channelById(S.view.channelId);
+    if (c && c.kind === 'text') return 'c:' + c.id;
+  }
+  return null;
+}
+function keyOfMessage(m) { return m.channel_id ? 'c:' + m.channel_id : 't:' + m.thread_id; }
+function box(key) {
+  if (!S.messages.has(key)) S.messages.set(key, { list: [], loaded: false, hasMore: true, loading: false });
+  return S.messages.get(key);
+}
+
+async function fetchMessages(key, before) {
+  const [kind, id] = key.split(':');
+  let q = sb.from('messages').select('*').order('created_at', { ascending: false }).limit(50);
+  q = kind === 'c' ? q.eq('channel_id', id) : q.eq('thread_id', id);
+  if (before) q = q.lt('created_at', before);
+  const { data, error } = await q;
+  if (error) throw error;
+  const list = (data || []).reverse();
+  await ensureProfiles(list.map(m => m.author_id));
+  const replyIds = list.map(m => m.reply_to).filter(Boolean);
+  if (replyIds.length) {
+    const known = new Set(list.map(m => m.id));
+    const need = replyIds.filter(id => !known.has(id) && !S.replyCache?.has(id));
+    if (need.length) {
+      const { data: rs } = await sb.from('messages').select('*').in('id', need);
+      S.replyCache = S.replyCache || new Map();
+      for (const r of rs || []) S.replyCache.set(r.id, r);
+      await ensureProfiles((rs || []).map(r => r.author_id));
+    }
+  }
+  return list;
+}
+
+async function ensureMessages(key) {
+  const b = box(key);
+  if (b.loaded || b.loading) return;
+  b.loading = true;
+  try {
+    const list = await fetchMessages(key);
+    const extra = b.list.filter(m => !list.some(x => x.id === m.id));
+    b.list = [...list, ...extra];
+    b.hasMore = list.length === 50;
+    b.loaded = true;
+  } catch (err) {
+    toast(friendlyError(err), 'error');
+  } finally {
+    b.loading = false;
+  }
+}
+
+async function loadOlder(key) {
+  const b = box(key);
+  if (!b.loaded || !b.hasMore || b.loading || !b.list.length) return false;
+  b.loading = true;
+  try {
+    const older = await fetchMessages(key, b.list[0].created_at);
+    b.list = [...older, ...b.list];
+    b.hasMore = older.length === 50;
+    return true;
+  } catch (err) {
+    toast(friendlyError(err), 'error');
+    return false;
+  } finally {
+    b.loading = false;
+  }
+}
+
+function reloadCurrentMessages() {
+  const key = currentKey();
+  if (!key) return;
+  const b = box(key);
+  b.loaded = false;
+  ensureMessages(key).then(() => refreshMessages(true));
+}
+
+function findMessage(id) {
+  for (const b of S.messages.values()) { const m = b.list.find(x => x.id === id); if (m) return m; }
+  return S.replyCache?.get(id) || null;
+}
+
+async function uploadFile(file) {
+  if (file.size > 50 * 1024 * 1024) throw new Error(`« ${file.name} » dépasse 50 Mo.`);
+  const safe = (file.name || 'fichier').replace(/[^\w.\-]+/g, '_').slice(-80) || 'fichier';
+  const path = `${S.me.id}/${uuid()}/${safe}`;
+  const { error } = await sb.storage.from('attachments').upload(path, file, {
+    contentType: file.type || 'application/octet-stream',
+    upsert: false,
+  });
+  if (error) throw error;
+  const { data } = sb.storage.from('attachments').getPublicUrl(path);
+  return { url: data.publicUrl, name: file.name || safe, size: file.size, type: file.type || '' };
+}
+
+async function sendMessage(key, content, files, replyTo) {
+  const [kind, id] = key.split(':');
+  const msg = {
+    id: uuid(),
+    author_id: S.me.id,
+    content: content || '',
+    attachments: [],
+    reply_to: replyTo || null,
+    created_at: new Date().toISOString(),
+    channel_id: kind === 'c' ? id : null,
+    thread_id: kind === 't' ? id : null,
+    pending: true,
+  };
+  const b = box(key);
+  b.list.push(msg);
+  if (key === currentKey()) refreshMessages(true);
+  try {
+    if (files && files.length) {
+      const t = toast(`Envoi de ${files.length} fichier${files.length > 1 ? 's' : ''}…`, 'info', 0);
+      try {
+        for (const f of files) msg.attachments.push(await uploadFile(f));
+      } finally {
+        t.remove();
+      }
+    }
+    const row = { ...msg };
+    delete row.pending;
+    delete row.created_at;
+    const { error } = await sb.from('messages').insert(row);
+    if (error) throw error;
+    msg.pending = false;
+  } catch (err) {
+    msg.pending = false;
+    msg.failed = true;
+    toast(friendlyError(err), 'error');
+  }
+  if (key === currentKey()) refreshMessages();
+}
+
+async function editMessage(m, content) {
+  const { error } = await sb.from('messages').update({ content, edited_at: new Date().toISOString() }).eq('id', m.id);
+  if (error) return toast(friendlyError(error), 'error');
+  m.content = content;
+  m.edited_at = new Date().toISOString();
+  refreshMessages();
+}
+
+async function deleteMessage(m) {
+  const { error } = await sb.from('messages').delete().eq('id', m.id);
+  if (error) return toast(friendlyError(error), 'error');
+  for (const b of S.messages.values()) b.list = b.list.filter(x => x.id !== m.id);
+  refreshMessages();
+}
+
+function clearUnread(key) {
+  if (!key || !document.hasFocus()) return;
+  S.unread.delete(key);
+  S.mentions.delete(key);
+}
+
+/* ------------------------------ Temps réel ---------------------------- */
+function subscribeDb() {
+  S.dbCh = sb.channel('ednid-db')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, onMessageChange)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'friendships' }, () => loadFriends())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'servers' }, debounce(() => loadServers(), 300))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'channels' }, debounce(() => loadServers(), 300))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'server_members' }, onMembersChange)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'dm_members' }, debounce(() => loadThreads(), 300))
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, ({ new: p }) => {
+      S.profiles.set(p.id, p);
+      if (p.id === S.me.id) S.me = p;
+      renderAllSoft();
+    })
+    .subscribe();
+}
+
+const reloadServersSoon = debounce(() => loadServers(), 300);
+function onMembersChange(payload) {
+  const row = payload.new && payload.new.server_id ? payload.new : payload.old;
+  if (row && row.user_id === S.me.id) reloadServersSoon();
+  const sid = row && row.server_id;
+  if (sid && S.members.has(sid)) loadMembers(sid);
+  else if (S.view.kind === 'server') loadMembers(S.view.serverId);
+}
+
+async function onMessageChange(payload) {
+  if (payload.eventType === 'DELETE') {
+    const id = payload.old && payload.old.id;
+    if (!id) return;
+    for (const b of S.messages.values()) b.list = b.list.filter(x => x.id !== id);
+    refreshMessages();
+    return;
+  }
+  const m = payload.new;
+  const key = keyOfMessage(m);
+  await ensureProfiles([m.author_id]);
+  if (m.reply_to && !findMessage(m.reply_to)) {
+    const { data } = await sb.from('messages').select('*').eq('id', m.reply_to).maybeSingle();
+    if (data) { S.replyCache = S.replyCache || new Map(); S.replyCache.set(data.id, data); await ensureProfiles([data.author_id]); }
+  }
+  const b = S.messages.get(key);
+  if (b) {
+    const i = b.list.findIndex(x => x.id === m.id);
+    if (i >= 0) b.list[i] = m;
+    else if (payload.eventType === 'INSERT') b.list.push(m);
+  }
+  if (payload.eventType !== 'INSERT') { if (key === currentKey()) refreshMessages(); return; }
+
+  stopTyping(m.author_id);
+  if (key === currentKey()) refreshMessages();
+  if (m.thread_id) {
+    const t = threadById(m.thread_id);
+    if (!t) await loadThreads();
+    else {
+      t.last_message_at = m.created_at;
+      S.threads.sort((a, b2) => new Date(b2.last_message_at) - new Date(a.last_message_at));
+    }
+  }
+  if (m.author_id !== S.me.id) notifyIncoming(m, key);
+  renderRail();
+  renderSidebar();
+}
+
+function mentionsMe(m) {
+  const re = new RegExp(`(^|\\s)@(${S.me.username.replace(/[.]/g, '\\.')}|everyone)(?![a-zA-Z0-9_.])`, 'i');
+  return re.test(m.content || '');
+}
+
+function notifyIncoming(m, key) {
+  const viewing = key === currentKey() && document.hasFocus();
+  const isDm = !!m.thread_id;
+  const mention = !isDm && mentionsMe(m);
+  if (!viewing) {
+    S.unread.add(key);
+    if (isDm || mention) S.mentions.add(key);
+  }
+  if (viewing || settings.status === 'dnd') return;
+  if (!isDm && !mention) return;
+  Sounds.play('message');
+  window.ednid?.flash();
+  if (settings.notifications && 'Notification' in window && Notification.permission === 'granted') {
+    let title = nameOf(m.author_id);
+    if (!isDm) {
+      const c = channelById(m.channel_id);
+      const s = c && serverById(c.server_id);
+      if (c && s) title += ` (#${c.name}, ${s.name})`;
+    }
+    const body = (m.content || '').slice(0, 180) || (m.attachments?.length ? '📎 Fichier joint' : '');
+    const n = new Notification(title, { body, silent: true, icon: profile(m.author_id).avatar_url || undefined });
+    n.onclick = () => {
+      window.ednid?.show();
+      if (isDm) go({ kind: 'dm', threadId: m.thread_id });
+      else {
+        const c = channelById(m.channel_id);
+        if (c) go({ kind: 'server', serverId: c.server_id, channelId: c.id });
+      }
+    };
+  }
+}
+
+/* Indicateur « est en train d'écrire » pour la conversation affichée */
+function subscribeTyping(key) {
+  if (S.typingCh) { sb.removeChannel(S.typingCh); S.typingCh = null; }
+  for (const t of S.typing.values()) clearTimeout(t);
+  S.typing.clear();
+  if (!key) return;
+  S.typingCh = sb.channel('typing-' + key.replace(':', '-'), { config: { broadcast: { self: false } } })
+    .on('broadcast', { event: 'typing' }, ({ payload }) => {
+      if (!payload || payload.user === S.me.id) return;
+      clearTimeout(S.typing.get(payload.user));
+      S.typing.set(payload.user, setTimeout(() => stopTyping(payload.user), 4500));
+      ensureProfiles([payload.user]).then(renderTyping);
+    })
+    .subscribe();
+}
+function stopTyping(uid) {
+  if (!S.typing.has(uid)) return;
+  clearTimeout(S.typing.get(uid));
+  S.typing.delete(uid);
+  renderTyping();
+}
+let lastTypingSent = 0;
+function sendTyping() {
+  if (!S.typingCh || Date.now() - lastTypingSent < 2500) return;
+  lastTypingSent = Date.now();
+  S.typingCh.send({ type: 'broadcast', event: 'typing', payload: { user: S.me.id } });
+}
+
+/* Présence : qui est en ligne et qui est dans quel salon vocal */
+function startPresence() {
+  S.presenceCh = sb.channel('ednid-presence', { config: { presence: { key: S.me.id } } });
+  S.presenceCh
+    .on('presence', { event: 'sync' }, () => {
+      const st = S.presenceCh.presenceState();
+      S.presence = new Map();
+      for (const [k, metas] of Object.entries(st)) if (metas.length) S.presence.set(k, metas[metas.length - 1]);
+      ensureProfiles([...S.presence.keys()]).then(onPresenceChanged);
+    })
+    .subscribe(status => { if (status === 'SUBSCRIBED') trackPresence(); });
+}
+
+function trackPresence() {
+  if (!S.presenceCh) return;
+  const r = S.voice && S.voice.room;
+  S.presenceCh.track({
+    status: settings.status,
+    voice: S.voice && !S.voice.connecting ? {
+      room: S.voice.roomId,
+      server: S.voice.serverId || null,
+      muted: r ? (r.muted || r.noMic) : false,
+      deafened: r ? r.deafened : false,
+      video: !!(r && r.cam),
+      screen: !!(r && r.screen),
+    } : null,
+  }).catch(() => {});
+}
+
+const onPresenceChanged = (() => {
+  let raf = 0;
+  return () => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      renderSidebar();
+      renderMembers();
+      renderUserPanel();
+      refreshHome();
+      if (S.view.kind === 'dm') renderDmCallBanner();
+      checkIncomingCalls();
+    });
+  };
+})();
+
+function voiceUsers(roomId) {
+  const out = [];
+  for (const [uid, m] of S.presence) if (m.voice && m.voice.room === roomId) out.push({ id: uid, ...m.voice });
+  return out;
+}
+
+/* ------------------------------ Vocal --------------------------------- */
+async function joinVoice({ roomId, serverId = null, channelId = null, threadId = null }) {
+  if (S.voice && S.voice.roomId === roomId) return;
+  if (S.voice) await leaveVoice(true);
+  const room = new VoiceRoom({
+    sb, roomId, userId: S.me.id,
+    iceServers: CFG.iceServers,
+    audio: audioConstraints(),
+    sinkId: settings.speakerId,
+    volumes: settings.volumes,
+    onChange: onVoiceChange,
+  });
+  S.voice = { room, roomId, serverId, channelId, threadId, connecting: true, known: new Set([S.me.id]) };
+  S.ignoredCalls.delete(roomId);
+  renderAllSoft();
+  try {
+    await room.start();
+  } catch (err) {
+    console.error(err);
+    toast('Connexion au vocal impossible : ' + friendlyError(err), 'error');
+    await room.leave();
+    if (S.voice && S.voice.room === room) S.voice = null;
+    renderAllSoft();
+    return;
+  }
+  if (!S.voice || S.voice.room !== room) return;
+  S.voice.connecting = false;
+  if (S.selfDeafened) room.setDeafened(true);
+  else if (S.selfMuted) room.setMuted(true);
+  if (room.noMic) toast("Aucun micro détecté : tu entends les autres mais ils ne t'entendent pas.", 'info');
+  Sounds.play('join');
+  trackPresence();
+  checkIncomingCalls();
+  renderAllSoft();
+}
+
+async function leaveVoice(silent) {
+  if (!S.voice) return;
+  const { room } = S.voice;
+  S.voice = null;
+  S.stageFocus = null;
+  clearTiles();
+  await room.leave();
+  if (!silent) Sounds.play('leave');
+  trackPresence();
+  renderAllSoft();
+}
+
+function onVoiceChange(room) {
+  if (!S.voice || S.voice.room !== room) return;
+  const ids = new Set(room.participants().map(p => p.id));
+  for (const id of ids) if (!S.voice.known.has(id)) { S.voice.known.add(id); Sounds.play('join'); ensureProfiles([id]).then(renderStageIfVisible); }
+  for (const id of S.voice.known) if (!ids.has(id)) { S.voice.known.delete(id); Sounds.play('leave'); }
+  renderStageIfVisible();
+  renderVoicePanel();
+  renderSidebarVoiceOnly();
+}
+
+function toggleMute() {
+  if (S.voice && !S.voice.connecting) {
+    const r = S.voice.room;
+    if (r.deafened) { r.setDeafened(false); r.setMuted(false); }
+    else r.setMuted(!r.muted);
+    S.selfMuted = r.muted;
+    S.selfDeafened = r.deafened;
+  } else {
+    if (S.selfDeafened) { S.selfDeafened = false; S.selfMuted = false; }
+    else S.selfMuted = !S.selfMuted;
+  }
+  Sounds.play(S.selfMuted ? 'mute' : 'unmute');
+  trackPresence();
+  renderUserPanel();
+  renderStageControls();
+}
+
+function toggleDeafen() {
+  if (S.voice && !S.voice.connecting) {
+    const r = S.voice.room;
+    r.setDeafened(!r.deafened);
+    S.selfDeafened = r.deafened;
+    S.selfMuted = r.muted;
+  } else {
+    S.selfDeafened = !S.selfDeafened;
+    S.selfMuted = S.selfDeafened ? true : false;
+  }
+  Sounds.play(S.selfDeafened ? 'mute' : 'unmute');
+  trackPresence();
+  renderUserPanel();
+  renderStageControls();
+}
+
+async function toggleCamera() {
+  if (!S.voice || S.voice.connecting) return;
+  const r = S.voice.room;
+  try {
+    await r.setCamera(!r.cam, settings.camId);
+  } catch (err) {
+    toast('Caméra indisponible : ' + friendlyError(err), 'error');
+  }
+  trackPresence();
+  renderAllSoft();
+}
+
+async function toggleScreen() {
+  if (!S.voice || S.voice.connecting) return;
+  const r = S.voice.room;
+  try {
+    await r.setScreen(!r.screen);
+  } catch (err) {
+    if (err && err.name !== 'NotAllowedError' && err.name !== 'AbortError') toast("Partage d'écran impossible : " + friendlyError(err), 'error');
+  }
+  trackPresence();
+  renderAllSoft();
+}
+
+/* Appels privés : quelqu'un a lancé l'appel dans une conversation privée */
+function checkIncomingCalls() {
+  if (!S.me) return;
+  let ringing = false;
+  for (const t of S.threads) {
+    const room = 'dm-' + t.id;
+    const inCall = voiceUsers(room).map(u => u.id);
+    const toastEl = document.querySelector(`.call-toast[data-room="${room}"]`);
+    const active = inCall.length && !inCall.includes(S.me.id) && (!S.voice || S.voice.roomId !== room) && !S.ignoredCalls.has(room);
+    if (!inCall.length) S.ignoredCalls.delete(room);
+    if (active) {
+      ringing = true;
+      if (!toastEl) showCallToast(t, room);
+    } else if (toastEl) {
+      toastEl.remove();
+    }
+  }
+  if (ringing && settings.status !== 'dnd') Sounds.startRing();
+  else Sounds.stopRing();
+}
+
+async function startDmCall(threadId, withVideo) {
+  await joinVoice({ roomId: 'dm-' + threadId, threadId });
+  if (withVideo && S.voice && !S.voice.connecting && !S.voice.room.cam) await toggleCamera();
+  if (S.view.kind !== 'dm' || S.view.threadId !== threadId) go({ kind: 'dm', threadId });
+  else renderMain();
+}
+
+async function openDm(userId) {
+  const existing = S.threads.find(t => t.other === userId);
+  if (existing) return go({ kind: 'dm', threadId: existing.id });
+  const { data, error } = await sb.rpc('open_dm', { other: userId });
+  if (error) return toast(friendlyError(error), 'error');
+  await loadThreads();
+  go({ kind: 'dm', threadId: data });
+}
+
+/* ------------------------------ Navigation ---------------------------- */
+function go(view) {
+  S.view = view;
+  S.replyTo = null;
+  S.pendingFiles = [];
+  if (view.kind === 'server' && view.channelId) {
+    const c = channelById(view.channelId);
+    if (c && c.kind === 'text') {
+      S.lastChannel[view.serverId] = view.channelId;
+      LS.set('lastChannel', S.lastChannel);
+    }
+  }
+  const key = currentKey();
+  clearUnread(key);
+  subscribeTyping(key);
+  renderRail();
+  renderSidebar();
+  renderMain();
+  renderMembers();
+  if (key) ensureMessages(key).then(() => { if (currentKey() === key) refreshMessages(true); });
+}
+
+function openServer(serverId) {
+  const list = S.channels.get(serverId) || [];
+  const last = S.lastChannel[serverId];
+  const ch = list.find(c => c.id === last && c.kind === 'text') || list.find(c => c.kind === 'text');
+  go({ kind: 'server', serverId, channelId: ch ? ch.id : null });
+  loadMembers(serverId);
+}
+
+function openChannel(c) {
+  go({ kind: 'server', serverId: c.server_id, channelId: c.id });
+  if (c.kind === 'voice') joinVoice({ roomId: 'ch-' + c.id, serverId: c.server_id, channelId: c.id });
+}
+
+function renderAllSoft() {
+  renderRail();
+  renderSidebar();
+  renderUserPanel();
+  renderVoicePanel();
+  if (S.view.kind === 'server' && channelById(S.view.channelId)?.kind === 'voice') renderMain();
+  else if (S.view.kind === 'dm') { renderDmCallBanner(); renderDmStage(); }
+  else refreshHome();
+  renderMembers();
+}
+
+/* ------------------------------ Actions serveur ----------------------- */
+async function createServer(name, iconFile) {
+  const id = uuid();
+  let icon_url = null;
+  if (iconFile) icon_url = (await uploadFile(iconFile)).url;
+  const { error } = await sb.from('servers').insert({ id, name, owner_id: S.me.id, icon_url });
+  if (error) throw error;
+  await loadServers();
+  openServer(id);
+}
+
+async function joinServer(code) {
+  const clean = code.trim().replace(/^.*\//, '');
+  const { data, error } = await sb.rpc('join_server', { code: clean });
+  if (error) throw error;
+  await loadServers();
+  openServer(data);
+}
+
+async function leaveServer(s) {
+  const { error } = await sb.from('server_members').delete().eq('server_id', s.id).eq('user_id', S.me.id);
+  if (error) return toast(friendlyError(error), 'error');
+  if (S.voice && S.voice.serverId === s.id) await leaveVoice();
+  go({ kind: 'home', tab: 'online' });
+  loadServers();
+}
+
+async function deleteServer(s) {
+  if (S.voice && S.voice.serverId === s.id) await leaveVoice();
+  const { error } = await sb.from('servers').delete().eq('id', s.id);
+  if (error) return toast(friendlyError(error), 'error');
+  go({ kind: 'home', tab: 'online' });
+  loadServers();
+}
+
+async function kickMember(serverId, userId) {
+  const { error } = await sb.from('server_members').delete().eq('server_id', serverId).eq('user_id', userId);
+  if (error) return toast(friendlyError(error), 'error');
+  loadMembers(serverId);
+}
+
+async function createChannel(serverId, name, kind) {
+  const list = S.channels.get(serverId) || [];
+  const position = list.filter(c => c.kind === kind).length;
+  const clean = kind === 'text' ? name.trim().toLowerCase().replace(/\s+/g, '-') : name.trim();
+  const id = uuid();
+  const { error } = await sb.from('channels').insert({ id, server_id: serverId, name: clean, kind, position });
+  if (error) throw error;
+  await loadServers();
+  if (kind === 'text') go({ kind: 'server', serverId, channelId: id });
+}
+
+/* ------------------------------ Amis ---------------------------------- */
+async function sendFriendRequest(username) {
+  const name = username.trim().replace(/^@/, '');
+  if (!name) throw new Error("Indique un nom d'utilisateur.");
+  const { data, error } = await sb.from('profiles').select('*').ilike('username', name.replace(/[\\%_]/g, '\\$&')).maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error(`Personne ne s'appelle « ${name} ». Vérifie l'orthographe.`);
+  if (data.id === S.me.id) throw new Error("C'est toi ! Tu ne peux pas t'ajouter en ami.");
+  S.profiles.set(data.id, data);
+  const existing = friendship(data.id);
+  if (existing) {
+    if (existing.status === 'accepted') throw new Error(`${nameOf(data.id)} est déjà ton ami.`);
+    if (existing.addressee === S.me.id) return acceptFriend(existing);
+    throw new Error('Demande déjà envoyée.');
+  }
+  const { error: e2 } = await sb.from('friendships').insert({ requester: S.me.id, addressee: data.id });
+  if (e2) throw e2;
+  await loadFriends();
+  return data;
+}
+async function acceptFriend(f) {
+  const { error } = await sb.from('friendships').update({ status: 'accepted' }).eq('id', f.id);
+  if (error) toast(friendlyError(error), 'error');
+  loadFriends();
+}
+async function removeFriend(f) {
+  const { error } = await sb.from('friendships').delete().eq('id', f.id);
+  if (error) toast(friendlyError(error), 'error');
+  loadFriends();
+}
+
+/* ------------------------------ Profil -------------------------------- */
+async function updateProfile(patch) {
+  const { data, error } = await sb.from('profiles').update(patch).eq('id', S.me.id).select().single();
+  if (error) throw error;
+  S.me = data;
+  S.profiles.set(data.id, data);
+  renderAllSoft();
+}
+
+function setStatus(status) {
+  settings.status = status;
+  saveSettings();
+  trackPresence();
+  if (status === 'dnd') Sounds.stopRing();
+  renderUserPanel();
+}
+
+async function logout() {
+  await leaveVoice(true);
+  await sb.auth.signOut();
+  location.reload();
+}

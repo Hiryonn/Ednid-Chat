@@ -1,0 +1,37 @@
+# Quand tu pousses un tag v1.0.0, v1.0.1… GitHub construit Ednid Chat
+# et publie Ednid-Chat-Portable.exe dans une Release.
+# Le launcher Ednid Factory le télécharge depuis :
+#   https://github.com/Hiryonn/Ednid-Chat/releases/latest/download/Ednid-Chat-Portable.exe
+name: Release Ednid Chat
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - run: npm install
+
+      - run: npx electron-builder --win portable --x64 --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ednid-Chat-Windows
+          path: dist/Ednid-Chat-Portable.exe
+
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          files: dist/Ednid-Chat-Portable.exe

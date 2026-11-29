@@ -1,0 +1,884 @@
+'use strict';
+/* =====================================================================
+ *  Ednid Chat — affichage
+ * ===================================================================== */
+
+function avatarEl(userId, size = 32, { status = false, speaking = false } = {}) {
+  const p = profile(userId);
+  const el = h('div', { class: 'avatar' + (speaking ? ' speaking' : ''), style: { width: size + 'px', height: size + 'px' } });
+  if (p.avatar_url) el.append(h('img', { src: p.avatar_url, alt: '', draggable: 'false' }));
+  else {
+    el.style.background = colorFor(userId);
+    el.append(h('span', { style: { fontSize: Math.round(size * 0.4) + 'px' } }, initials(p.display_name || p.username)));
+  }
+  if (status) el.append(h('i', { class: 'status-dot ' + statusOf(userId) }));
+  return el;
+}
+
+function serverIconEl(s, size = 48) {
+  const el = h('div', { class: 'server-icon', style: { width: size + 'px', height: size + 'px' } });
+  if (s.icon_url) el.append(h('img', { src: s.icon_url, alt: '' }));
+  else el.append(h('span', null, initials(s.name)));
+  return el;
+}
+
+function tip(el, text) { el.dataset.tip = text; return el; }
+
+/* ------------------------------ Squelette ----------------------------- */
+function renderShell() {
+  $('#app').replaceChildren(h('div', { class: 'shell' },
+    h('nav', { id: 'rail' }),
+    h('aside', { id: 'sidebar' },
+      h('div', { id: 'side-head' }),
+      h('div', { id: 'side-body' }),
+      h('div', { id: 'voice-panel' }),
+      h('div', { id: 'user-panel' })),
+    h('main', { id: 'main' }),
+    h('aside', { id: 'members' })));
+  setupDragDrop();
+  setupTooltips();
+}
+
+function setupTooltips() {
+  const tipEl = h('div', { class: 'tooltip' });
+  document.body.append(tipEl);
+  document.addEventListener('mouseover', e => {
+    const t = e.target.closest('[data-tip]');
+    if (!t) { tipEl.classList.remove('show'); return; }
+    tipEl.textContent = t.dataset.tip;
+    const r = t.getBoundingClientRect();
+    const right = t.closest('#rail');
+    tipEl.classList.toggle('right', !!right);
+    tipEl.classList.add('show');
+    const tr = tipEl.getBoundingClientRect();
+    if (right) { tipEl.style.left = r.right + 12 + 'px'; tipEl.style.top = r.top + r.height / 2 - tr.height / 2 + 'px'; }
+    else {
+      tipEl.style.left = Math.max(6, Math.min(innerWidth - tr.width - 6, r.left + r.width / 2 - tr.width / 2)) + 'px';
+      tipEl.style.top = r.top - tr.height - 8 + 'px';
+    }
+  });
+  document.addEventListener('mousedown', () => tipEl.classList.remove('show'));
+}
+
+/* ------------------------------ Barre des serveurs -------------------- */
+function renderRail() {
+  const rail = $('#rail');
+  if (!rail || !S.me) return;
+  const dmUnread = S.threads.filter(t => S.mentions.has('t:' + t.id)).length;
+  const pending = S.friends.filter(f => f.status === 'pending' && f.addressee === S.me.id).length;
+  const homeBadge = dmUnread + pending;
+  const isHome = S.view.kind === 'home' || S.view.kind === 'dm';
+
+  const items = [
+    tip(h('div', { class: 'rail-item' + (isHome ? ' active' : ''), onclick: () => go({ kind: 'home', tab: 'online' }) },
+      h('div', { class: 'pill' }),
+      h('div', { class: 'server-icon home' }, brandMark(48)),
+      homeBadge ? h('div', { class: 'badge' }, homeBadge > 99 ? '99+' : homeBadge) : null), 'Messages privés'),
+    h('div', { class: 'rail-sep' }),
+  ];
+  for (const s of S.servers) {
+    const chans = S.channels.get(s.id) || [];
+    const unread = chans.some(c => S.unread.has('c:' + c.id));
+    const mentions = chans.filter(c => S.mentions.has('c:' + c.id)).length;
+    const active = S.view.kind === 'server' && S.view.serverId === s.id;
+    const inVoice = S.voice && S.voice.serverId === s.id;
+    items.push(tip(h('div', { class: 'rail-item' + (active ? ' active' : '') + (unread ? ' unread' : ''), onclick: () => openServer(s.id) },
+      h('div', { class: 'pill' }),
+      serverIconEl(s),
+      inVoice ? h('div', { class: 'voice-badge' }, icon('volume', 12)) : null,
+      mentions ? h('div', { class: 'badge' }, mentions) : null), s.name));
+  }
+  items.push(tip(h('div', { class: 'rail-item', onclick: () => openAddServer() },
+    h('div', { class: 'server-icon add' }, icon('plus', 24))), 'Ajouter un serveur'));
+  rail.replaceChildren(...items);
+}
+
+/* ------------------------------ Barre latérale ------------------------ */
+function renderSidebar() {
+  const head = $('#side-head');
+  const body = $('#side-body');
+  if (!head || !S.me) return;
+  if (S.view.kind === 'server') {
+    const s = serverById(S.view.serverId);
+    if (!s) return;
+    const owner = s.owner_id === S.me.id;
+    head.className = 'server-head';
+    head.replaceChildren(h('span', { class: 'ellipsis' }, s.name), icon('chevron', 18));
+    head.onclick = () => openServerMenu(s, head);
+
+    const chans = S.channels.get(s.id) || [];
+    const section = (title, kind) => {
+      const list = chans.filter(c => c.kind === kind);
+      return h('div', { class: 'chan-section' },
+        h('div', { class: 'chan-title' }, h('span', null, title),
+          owner ? tip(h('button', { class: 'icon-btn small', onclick: () => openCreateChannel(s.id, kind) }, icon('plus', 16)), 'Créer un salon') : null),
+        list.map(c => channelRow(c, owner)));
+    };
+    body.replaceChildren(section('Salons textuels', 'text'), section('Salons vocaux', 'voice'));
+  } else {
+    head.className = 'home-head';
+    head.onclick = null;
+    head.replaceChildren(h('span', null, 'Messages privés'));
+    const friendsBtn = h('div', { class: 'side-item' + (S.view.kind === 'home' ? ' active' : ''), onclick: () => go({ kind: 'home', tab: 'online' }) },
+      icon('friends', 22), h('span', null, 'Amis'));
+    const pending = S.friends.filter(f => f.status === 'pending' && f.addressee === S.me.id).length;
+    if (pending) friendsBtn.append(h('span', { class: 'badge inline' }, pending));
+    const list = S.threads.map(t => {
+      const key = 't:' + t.id;
+      const active = S.view.kind === 'dm' && S.view.threadId === t.id;
+      const inCall = voiceUsers('dm-' + t.id).length > 0;
+      const p = profile(t.other);
+      return h('div', { class: 'side-item dm' + (active ? ' active' : '') + (S.unread.has(key) ? ' unread' : ''), onclick: () => go({ kind: 'dm', threadId: t.id }) },
+        avatarEl(t.other, 32, { status: true }),
+        h('div', { class: 'dm-text' },
+          h('span', { class: 'ellipsis' }, nameOf(t.other)),
+          p.status_text ? h('small', { class: 'ellipsis' }, p.status_text) : null),
+        inCall ? h('span', { class: 'in-call' }, icon('phone', 14)) : null,
+        S.mentions.has(key) ? h('span', { class: 'badge inline' }, '•') : null);
+    });
+    body.replaceChildren(friendsBtn,
+      h('div', { class: 'chan-title dm-title' }, h('span', null, 'Messages privés')),
+      list.length ? list : h('div', { class: 'empty-side' }, 'Tes conversations privées apparaîtront ici.'));
+  }
+  renderUserPanel();
+  renderVoicePanel();
+}
+
+function channelRow(c, owner) {
+  const active = S.view.kind === 'server' && S.view.channelId === c.id;
+  const key = 'c:' + c.id;
+  const row = h('div', {
+    class: 'chan' + (active ? ' active' : '') + (S.unread.has(key) && !active ? ' unread' : ''),
+    onclick: () => openChannel(c),
+  },
+  icon(c.kind === 'voice' ? 'volume' : 'hash', 18),
+  h('span', { class: 'ellipsis' }, c.name),
+  S.mentions.has(key) ? h('span', { class: 'badge inline' }, '@') : null,
+  owner ? tip(h('button', { class: 'icon-btn small chan-gear', onclick: e => { e.stopPropagation(); openEditChannel(c); } }, icon('settings', 14)), 'Modifier le salon') : null);
+  const wrap = h('div', { class: 'chan-wrap', dataset: { channel: c.id } }, row);
+  if (c.kind === 'voice') wrap.append(voiceUserList(c));
+  return wrap;
+}
+
+function voiceUserList(c) {
+  const room = 'ch-' + c.id;
+  const users = voiceUsers(room);
+  const live = S.voice && S.voice.roomId === room && !S.voice.connecting ? S.voice.room : null;
+  return h('div', { class: 'voice-users' }, users.map(u => {
+    const speaking = live ? live.speaking.has(u.id) : false;
+    return h('div', { class: 'voice-user', onclick: e => { e.stopPropagation(); openProfileCard(u.id, e.currentTarget); } },
+      avatarEl(u.id, 22, { speaking }),
+      h('span', { class: 'ellipsis' }, nameOf(u.id)),
+      h('span', { class: 'vu-icons' },
+        u.screen ? h('span', { class: 'live-tag' }, 'LIVE') : null,
+        u.video ? icon('video', 14) : null,
+        u.deafened ? icon('headphonesOff', 14) : u.muted ? icon('micOff', 14) : null));
+  }));
+}
+
+function renderSidebarVoiceOnly() {
+  if (S.view.kind !== 'server') return;
+  for (const wrap of document.querySelectorAll('.chan-wrap[data-channel]')) {
+    const c = channelById(wrap.dataset.channel);
+    if (!c || c.kind !== 'voice') continue;
+    wrap.querySelector('.voice-users')?.replaceWith(voiceUserList(c));
+  }
+}
+
+function renderUserPanel() {
+  const el = $('#user-panel');
+  if (!el || !S.me) return;
+  const muted = S.voice && !S.voice.connecting ? S.voice.room.muted : S.selfMuted;
+  const deaf = S.voice && !S.voice.connecting ? S.voice.room.deafened : S.selfDeafened;
+  const me = h('div', { class: 'me', onclick: e => openStatusMenu(e.currentTarget) },
+    avatarEl(S.me.id, 34, { status: true }),
+    h('div', { class: 'me-text' },
+      h('span', { class: 'ellipsis' }, S.me.display_name || S.me.username),
+      h('small', { class: 'ellipsis' }, STATUS_LABEL[settings.status] || S.me.username)));
+  el.replaceChildren(me,
+    tip(h('button', { class: 'icon-btn' + (muted ? ' danger' : ''), onclick: toggleMute }, icon(muted ? 'micOff' : 'mic', 20)), muted ? 'Réactiver le micro' : 'Couper le micro'),
+    tip(h('button', { class: 'icon-btn' + (deaf ? ' danger' : ''), onclick: toggleDeafen }, icon(deaf ? 'headphonesOff' : 'headphones', 20)), deaf ? 'Réactiver le son' : 'Mettre en sourdine'),
+    tip(h('button', { class: 'icon-btn', onclick: () => openSettings() }, icon('settings', 20)), 'Paramètres'));
+}
+
+function voicePlaceName() {
+  if (!S.voice) return '';
+  if (S.voice.threadId) {
+    const t = threadById(S.voice.threadId);
+    return t ? 'Appel avec ' + nameOf(t.other) : 'Appel privé';
+  }
+  const c = channelById(S.voice.channelId);
+  const s = serverById(S.voice.serverId);
+  return c && s ? `${c.name} / ${s.name}` : 'Salon vocal';
+}
+
+function renderVoicePanel() {
+  const el = $('#voice-panel');
+  if (!el) return;
+  if (!S.voice) { el.replaceChildren(); el.classList.remove('on'); return; }
+  el.classList.add('on');
+  const r = S.voice.room;
+  const goBack = () => {
+    if (S.voice.threadId) go({ kind: 'dm', threadId: S.voice.threadId });
+    else go({ kind: 'server', serverId: S.voice.serverId, channelId: S.voice.channelId });
+  };
+  el.replaceChildren(
+    h('div', { class: 'vp-top' },
+      h('div', { class: 'vp-text', onclick: goBack },
+        h('span', { class: 'vp-state' + (S.voice.connecting ? ' connecting' : '') }, icon('signal', 16), S.voice.connecting ? 'Connexion…' : 'Vocal connecté'),
+        h('small', { class: 'ellipsis' }, voicePlaceName())),
+      tip(h('button', { class: 'icon-btn', onclick: () => leaveVoice() }, icon('hangup', 20)), 'Se déconnecter')),
+    h('div', { class: 'vp-actions' },
+      tip(h('button', { class: 'vp-btn' + (r.cam ? ' on' : ''), onclick: toggleCamera, disabled: S.voice.connecting }, icon(r.cam ? 'video' : 'videoOff', 18)), r.cam ? 'Couper la caméra' : 'Activer la caméra'),
+      tip(h('button', { class: 'vp-btn' + (r.screen ? ' on' : ''), onclick: toggleScreen, disabled: S.voice.connecting }, icon('screen', 18)), r.screen ? "Arrêter le partage d'écran" : 'Partager ton écran')));
+}
+
+/* ------------------------------ Zone principale ----------------------- */
+function renderMain() {
+  const main = $('#main');
+  if (!main || !S.me) return;
+  const v = S.view;
+  main.classList.remove('voice-view');
+  if (v.kind === 'home') return renderFriends(main);
+  if (v.kind === 'dm') return renderDm(main);
+  if (v.kind === 'server') {
+    const c = channelById(v.channelId);
+    if (!c) {
+      main.replaceChildren(h('div', { class: 'empty-main' }, h('h2', null, 'Aucun salon'), h('p', { class: 'muted' }, 'Ce serveur n\'a pas encore de salon textuel.')));
+      return;
+    }
+    if (c.kind === 'voice') return renderVoiceChannel(main, c);
+    main.replaceChildren(
+      h('header', { class: 'main-head' },
+        icon('hash', 22), h('h3', null, c.name),
+        h('div', { class: 'spacer' }),
+        tip(h('button', { class: 'icon-btn' + (S.showMembers ? ' on' : ''), onclick: () => { S.showMembers = !S.showMembers; LS.set('showMembers', S.showMembers); renderMain(); renderMembers(); } }, icon('friends', 20)), 'Liste des membres')),
+      buildChat('c:' + c.id, `Envoyer un message dans #${c.name}`));
+  }
+}
+
+function renderDm(main) {
+  const t = threadById(S.view.threadId);
+  if (!t) { main.replaceChildren(h('div', { class: 'empty-main' }, 'Conversation introuvable.')); return; }
+  const inThisCall = S.voice && S.voice.roomId === 'dm-' + t.id;
+  main.replaceChildren(
+    h('header', { class: 'main-head' },
+      avatarEl(t.other, 26, { status: true }),
+      h('h3', null, nameOf(t.other)),
+      h('small', { class: 'muted head-sub' }, '@' + profile(t.other).username),
+      h('div', { class: 'spacer' }),
+      inThisCall ? null : tip(h('button', { class: 'icon-btn', onclick: () => startDmCall(t.id, false) }, icon('phone', 20)), 'Lancer un appel vocal'),
+      inThisCall ? null : tip(h('button', { class: 'icon-btn', onclick: () => startDmCall(t.id, true) }, icon('video', 20)), 'Lancer un appel vidéo')),
+    h('div', { id: 'dm-banner' }),
+    h('div', { id: 'dm-stage' }),
+    buildChat('t:' + t.id, `Envoyer un message à @${nameOf(t.other)}`));
+  renderDmCallBanner();
+  renderDmStage();
+}
+
+function renderDmCallBanner() {
+  const el = $('#dm-banner');
+  if (!el || S.view.kind !== 'dm') return;
+  const room = 'dm-' + S.view.threadId;
+  const users = voiceUsers(room).filter(u => u.id !== S.me.id);
+  if (!users.length || (S.voice && S.voice.roomId === room)) { el.replaceChildren(); el.className = ''; return; }
+  el.className = 'call-banner';
+  el.replaceChildren(
+    h('div', { class: 'avatars' }, users.map(u => avatarEl(u.id, 28))),
+    h('span', null, `${users.map(u => nameOf(u.id)).join(', ')} ${users.length > 1 ? 'sont' : 'est'} en appel`),
+    h('div', { class: 'spacer' }),
+    h('button', { class: 'btn green', onclick: () => startDmCall(S.view.threadId, false) }, icon('phone', 16), 'Rejoindre'));
+}
+
+function renderDmStage() {
+  const el = $('#dm-stage');
+  if (!el || S.view.kind !== 'dm') return;
+  const room = 'dm-' + S.view.threadId;
+  if (!S.voice || S.voice.roomId !== room) { el.replaceChildren(); el.className = ''; return; }
+  el.className = 'dm-stage';
+  if (!el.querySelector('.stage')) el.replaceChildren(buildStage());
+  renderStage();
+}
+
+function renderVoiceChannel(main, c) {
+  main.classList.add('voice-view');
+  const room = 'ch-' + c.id;
+  const connected = S.voice && S.voice.roomId === room;
+  const head = h('header', { class: 'main-head' }, icon('volume', 22), h('h3', null, c.name));
+  if (!connected) {
+    const users = voiceUsers(room);
+    main.replaceChildren(head, h('div', { class: 'voice-splash' },
+      h('h2', null, c.name),
+      h('p', { class: 'muted' }, users.length ? `${users.map(u => nameOf(u.id)).join(', ')} ${users.length > 1 ? 'sont' : 'est'} dans le salon.` : "Personne n'est dans le salon pour l'instant."),
+      h('button', { class: 'btn green big', onclick: () => joinVoice({ roomId: room, serverId: c.server_id, channelId: c.id }) }, 'Rejoindre le salon vocal')));
+    return;
+  }
+  main.replaceChildren(head, buildStage());
+  renderStage();
+}
+
+/* ------------------------------ Scène vocale / vidéo ------------------ */
+const tiles = new Map();
+
+function buildStage() {
+  return h('div', { class: 'stage' },
+    h('div', { class: 'stage-grid' }),
+    h('div', { class: 'stage-controls' }));
+}
+
+function stageVisible() {
+  return document.querySelector('.stage');
+}
+function renderStageIfVisible() { if (stageVisible()) renderStage(); }
+
+function clearTiles() {
+  for (const t of tiles.values()) { t.video.srcObject = null; t.el.remove(); }
+  tiles.clear();
+}
+
+function createTile(key) {
+  const video = h('video', { autoplay: true, playsinline: true });
+  video.muted = true;
+  const el = h('div', { class: 'tile', dataset: { key } },
+    video,
+    h('div', { class: 'tile-avatar' }),
+    h('div', { class: 'tile-name' }),
+    h('button', { class: 'tile-full icon-btn', onclick: e => { e.stopPropagation(); (el.requestFullscreen ? el.requestFullscreen() : null); } }, icon('maximize', 16)));
+  el.addEventListener('click', () => {
+    S.stageFocus = S.stageFocus === key ? null : key;
+    renderStage();
+  });
+  el.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    const uid = key.split(':')[0];
+    if (uid !== S.me.id) openVolumeMenu(uid, e.clientX, e.clientY);
+  });
+  const t = { el, video, key, avatarFor: null };
+  tiles.set(key, t);
+  return t;
+}
+
+function renderStage() {
+  const stage = stageVisible();
+  if (!stage || !S.voice) return;
+  const grid = stage.querySelector('.stage-grid');
+  if (S.voice.connecting) {
+    grid.replaceChildren(h('div', { class: 'stage-wait' }, 'Connexion au vocal…'));
+    renderStageControls();
+    return;
+  }
+  grid.querySelector('.stage-wait')?.remove();
+  const parts = S.voice.room.participants();
+  const want = [];
+  for (const p of parts) {
+    want.push({ key: p.id + ':cam', p, stream: p.camera, screen: false });
+    if (p.screen) want.push({ key: p.id + ':screen', p, stream: p.screen, screen: true });
+  }
+  if (S.stageFocus && !want.some(w => w.key === S.stageFocus)) S.stageFocus = null;
+  const focused = S.stageFocus;
+  grid.classList.toggle('focus', !!focused);
+  grid.dataset.count = String(Math.min(want.length, 9));
+
+  for (const [k, t] of tiles) if (!want.some(w => w.key === k)) { t.video.srcObject = null; t.el.remove(); tiles.delete(k); }
+
+  const strip = focused ? (grid.querySelector('.strip') || h('div', { class: 'strip' })) : null;
+  if (!focused) grid.querySelector('.strip')?.remove();
+
+  for (const w of want) {
+    const t = tiles.get(w.key) || createTile(w.key);
+    const { p } = w;
+    if (t.video.srcObject !== (w.stream || null)) {
+      t.video.srcObject = w.stream || null;
+      if (w.stream) t.video.play().catch(() => {});
+    }
+    t.el.classList.toggle('has-video', !!w.stream);
+    t.el.classList.toggle('screen', w.screen);
+    t.el.classList.toggle('mirror', p.me && !w.screen);
+    t.el.classList.toggle('speaking', !w.screen && p.speaking);
+    t.el.classList.toggle('focused', w.key === focused);
+    t.el.classList.toggle('connecting', !p.me && p.state !== 'connected');
+    if (t.avatarFor !== p.id + (profile(p.id).avatar_url || '')) {
+      t.avatarFor = p.id + (profile(p.id).avatar_url || '');
+      t.el.querySelector('.tile-avatar').replaceChildren(avatarEl(p.id, 80));
+    }
+    t.el.querySelector('.tile-name').replaceChildren(
+      w.screen ? icon('screen', 14) : null,
+      h('span', null, w.screen ? `Écran de ${nameOf(p.id)}` : nameOf(p.id) + (p.me ? ' (toi)' : '')),
+      !w.screen && p.deafened ? icon('headphonesOff', 14) : !w.screen && p.muted ? icon('micOff', 14) : null,
+      !p.me && p.state !== 'connected' && p.state !== 'new' ? h('small', null, p.state === 'failed' ? 'échec' : 'connexion…') : null);
+    if (focused && w.key !== focused) strip.append(t.el);
+    else grid.append(t.el);
+  }
+  if (focused) {
+    grid.append(strip);
+    const f = tiles.get(focused);
+    if (f) grid.prepend(f.el);
+  }
+  for (const t of tiles.values()) if (t.video.srcObject && t.video.paused) t.video.play().catch(() => {});
+  layoutGrid(grid);
+  if (!grid._ro) {
+    grid._ro = new ResizeObserver(() => layoutGrid(grid));
+    grid._ro.observe(grid);
+  }
+  renderStageControls();
+}
+
+/* Choisit le nombre de colonnes qui donne les plus grandes vignettes 16:9 */
+function layoutGrid(grid) {
+  if (grid.classList.contains('focus')) { grid.style.gridTemplateColumns = ''; return; }
+  const n = grid.querySelectorAll(':scope > .tile').length;
+  if (!n) return;
+  const gap = 10;
+  const W = grid.clientWidth - 28;
+  const H = grid.clientHeight - 28;
+  let best = { w: 0, c: 1 };
+  for (let c = 1; c <= n; c++) {
+    const rows = Math.ceil(n / c);
+    const w = Math.min((W - gap * (c - 1)) / c, ((H - gap * (rows - 1)) / rows) * 16 / 9);
+    if (w > best.w) best = { w, c };
+  }
+  grid.style.gridTemplateColumns = `repeat(${best.c}, ${Math.max(120, Math.floor(best.w))}px)`;
+}
+
+function renderStageControls() {
+  const bar = document.querySelector('.stage-controls');
+  if (!bar || !S.voice) return;
+  const r = S.voice.room;
+  const muted = !S.voice.connecting ? r.muted : S.selfMuted;
+  const deaf = !S.voice.connecting ? r.deafened : S.selfDeafened;
+  bar.replaceChildren(
+    tip(h('button', { class: 'round-btn' + (muted ? ' off' : ''), onclick: toggleMute }, icon(muted ? 'micOff' : 'mic', 22)), muted ? 'Réactiver le micro' : 'Couper le micro'),
+    tip(h('button', { class: 'round-btn' + (deaf ? ' off' : ''), onclick: toggleDeafen }, icon(deaf ? 'headphonesOff' : 'headphones', 22)), deaf ? 'Réactiver le son' : 'Sourdine'),
+    tip(h('button', { class: 'round-btn' + (r.cam ? ' active' : ''), onclick: toggleCamera, disabled: S.voice.connecting }, icon(r.cam ? 'video' : 'videoOff', 22)), r.cam ? 'Couper la caméra' : 'Activer la caméra'),
+    tip(h('button', { class: 'round-btn' + (r.screen ? ' active' : ''), onclick: toggleScreen, disabled: S.voice.connecting }, icon('screen', 22)), r.screen ? 'Arrêter le partage' : "Partager l'écran"),
+    tip(h('button', { class: 'round-btn hangup', onclick: () => leaveVoice() }, icon('hangup', 22)), 'Quitter'));
+}
+
+/* ------------------------------ Chat ---------------------------------- */
+function buildChat(key, placeholder) {
+  const scroller = h('div', { class: 'messages' }, h('div', { class: 'msgs-inner' }));
+  scroller.addEventListener('scroll', async () => {
+    if (scroller.scrollTop < 200) {
+      const prevH = scroller.scrollHeight;
+      const prevTop = scroller.scrollTop;
+      if (await loadOlder(key)) {
+        renderMessageList(key);
+        scroller.scrollTop = scroller.scrollHeight - prevH + prevTop;
+      }
+    }
+  });
+  const chat = h('div', { class: 'chat', dataset: { key } },
+    scroller,
+    h('div', { class: 'typing' }),
+    buildComposer(key, placeholder));
+  const b = box(key);
+  if (b.loaded) requestAnimationFrame(() => refreshMessages(true));
+  else scroller.firstChild.replaceChildren(h('div', { class: 'loading' }, h('div', { class: 'spinner' })));
+  return chat;
+}
+
+function refreshMessages(forceBottom) {
+  const key = currentKey();
+  const chat = document.querySelector(`.chat[data-key="${key}"]`);
+  if (!chat) return;
+  const scroller = chat.querySelector('.messages');
+  const atBottom = forceBottom || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+  const prevTop = scroller.scrollTop;
+  renderMessageList(key);
+  if (atBottom) scroller.scrollTop = scroller.scrollHeight;
+  else scroller.scrollTop = prevTop;
+  if (atBottom) {
+    for (const img of scroller.querySelectorAll('img.att-img:not([data-l])')) {
+      img.dataset.l = '1';
+      img.addEventListener('load', () => { scroller.scrollTop = scroller.scrollHeight; }, { once: true });
+    }
+  }
+}
+
+function mentionNames() {
+  const names = new Set([S.me.username.toLowerCase()]);
+  for (const p of S.profiles.values()) names.add(p.username.toLowerCase());
+  return names;
+}
+
+function renderMessageList(key) {
+  const chat = document.querySelector(`.chat[data-key="${key}"]`);
+  if (!chat) return;
+  const inner = chat.querySelector('.msgs-inner');
+  const b = box(key);
+  const nodes = [];
+  if (!b.hasMore || (b.loaded && !b.list.length)) nodes.push(welcomeBlock(key));
+  else if (b.hasMore) nodes.push(h('div', { class: 'loading small' }, h('div', { class: 'spinner' })));
+  const names = mentionNames();
+  let prev = null;
+  for (const m of b.list) {
+    if (!prev || !sameDay(prev.created_at, m.created_at)) nodes.push(h('div', { class: 'day-sep' }, h('span', null, fmtDay(m.created_at))));
+    const compact = prev && prev.author_id === m.author_id && !m.reply_to && sameDay(prev.created_at, m.created_at) &&
+      new Date(m.created_at) - new Date(prev.created_at) < 7 * 60000;
+    nodes.push(messageEl(m, compact, names));
+    prev = m;
+  }
+  inner.replaceChildren(...nodes);
+}
+
+function welcomeBlock(key) {
+  const [kind, id] = key.split(':');
+  if (kind === 't') {
+    const t = threadById(id);
+    const other = t ? t.other : null;
+    return h('div', { class: 'welcome' },
+      other ? avatarEl(other, 80) : null,
+      h('h1', null, other ? nameOf(other) : ''),
+      h('p', { class: 'muted' }, other ? `C'est le début de ta conversation privée avec @${profile(other).username}.` : ''));
+  }
+  const c = channelById(id);
+  return h('div', { class: 'welcome' },
+    h('div', { class: 'welcome-icon' }, icon('hash', 40)),
+    h('h1', null, `Bienvenue dans #${c ? c.name : ''} !`),
+    h('p', { class: 'muted' }, `C'est le début du salon #${c ? c.name : ''}.`));
+}
+
+function messageEl(m, compact, names) {
+  const mine = m.author_id === S.me.id;
+  const mentioned = !mine && mentionsMe(m);
+  const el = h('div', { class: 'msg' + (compact ? ' compact' : '') + (m.pending ? ' pending' : '') + (m.failed ? ' failed' : '') + (mentioned ? ' mentioned' : ''), dataset: { id: m.id } });
+
+  if (m.reply_to) {
+    const r = findMessage(m.reply_to);
+    el.append(h('div', { class: 'reply-ref', onclick: () => jumpTo(m.reply_to) },
+      r ? avatarEl(r.author_id, 16) : null,
+      r ? h('strong', null, nameOf(r.author_id)) : null,
+      h('span', { class: 'ellipsis' }, r ? (r.content || '📎 Pièce jointe') : 'Message supprimé')));
+  }
+  const row = h('div', { class: 'msg-row' });
+  if (compact) row.append(h('span', { class: 'msg-hover-time' }, fmtTime(m.created_at)));
+  else row.append(h('div', { class: 'msg-avatar', onclick: e => openProfileCard(m.author_id, e.currentTarget) }, avatarEl(m.author_id, 40)));
+
+  const bodyEl = h('div', { class: 'msg-body' });
+  if (!compact) {
+    bodyEl.append(h('div', { class: 'msg-head' },
+      h('span', { class: 'author', style: { color: colorFor(m.author_id) }, onclick: e => openProfileCard(m.author_id, e.currentTarget) }, nameOf(m.author_id)),
+      h('span', { class: 'time' }, fmtDate(m.created_at))));
+  }
+  if (m.content) {
+    const content = h('div', { class: 'msg-content' + (isEmojiOnly(m.content) ? ' jumbo' : ''), html: renderMarkdown(m.content, names) });
+    if (m.edited_at) content.append(h('span', { class: 'edited' }, ' (modifié)'));
+    bodyEl.append(content);
+  }
+  if (m.attachments && m.attachments.length) bodyEl.append(h('div', { class: 'attachments' }, m.attachments.map(attachmentEl)));
+  if (m.failed) bodyEl.append(h('div', { class: 'msg-failed' }, "Échec de l'envoi."));
+  row.append(bodyEl);
+  el.append(row);
+
+  if (!m.pending && !m.failed) {
+    const owner = m.channel_id && serverById(channelById(m.channel_id)?.server_id)?.owner_id === S.me.id;
+    el.append(h('div', { class: 'msg-actions' },
+      tip(h('button', { onclick: () => startReply(m) }, icon('reply', 16)), 'Répondre'),
+      mine ? tip(h('button', { onclick: () => startEdit(m, el) }, icon('edit', 16)), 'Modifier') : null,
+      mine || owner ? tip(h('button', { class: 'danger', onclick: e => e.shiftKey ? deleteMessage(m) : confirmDelete(m) }, icon('trash', 16)), 'Supprimer (Maj+clic : sans confirmation)') : null));
+  }
+  return el;
+}
+
+function attachmentEl(a) {
+  const type = a.type || '';
+  if (type.startsWith('image/')) {
+    return h('img', { class: 'att-img', src: a.url, alt: a.name, loading: 'lazy', onclick: () => openLightbox(a) });
+  }
+  if (type.startsWith('video/')) return h('video', { class: 'att-video', src: a.url, controls: true, preload: 'metadata' });
+  if (type.startsWith('audio/')) {
+    return h('div', { class: 'att-file' }, icon('file', 26), h('div', { class: 'att-meta' }, h('a', { href: a.url, target: '_blank' }, a.name), h('small', null, fmtSize(a.size))),
+      h('audio', { src: a.url, controls: true, preload: 'metadata' }));
+  }
+  return h('div', { class: 'att-file' }, icon('file', 30),
+    h('div', { class: 'att-meta' }, h('a', { href: a.url, target: '_blank' }, a.name), h('small', null, fmtSize(a.size || 0))),
+    tip(h('a', { class: 'icon-btn', href: a.url, target: '_blank' }, icon('download', 18)), 'Télécharger'));
+}
+
+function jumpTo(id) {
+  const el = document.querySelector(`.msg[data-id="${id}"]`);
+  if (!el) return;
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  el.classList.add('flash');
+  setTimeout(() => el.classList.remove('flash'), 1500);
+}
+
+function startReply(m) {
+  S.replyTo = m;
+  renderComposerExtras();
+  document.querySelector('.composer textarea')?.focus();
+}
+
+function startEdit(m, el) {
+  const content = el.querySelector('.msg-content');
+  const body = el.querySelector('.msg-body');
+  const ta = h('textarea', { class: 'edit-box', rows: 1 });
+  ta.value = m.content || '';
+  const hint = h('div', { class: 'edit-hint' }, 'Échap pour ', h('a', { href: '#', onclick: e => { e.preventDefault(); refreshMessages(); } }, 'annuler'), ' • Entrée pour ', h('a', { href: '#', onclick: e => { e.preventDefault(); save(); } }, 'enregistrer'));
+  const save = () => {
+    const v = ta.value.trim();
+    if (!v && !(m.attachments || []).length) return confirmDelete(m);
+    if (v !== m.content) editMessage(m, v);
+    else refreshMessages();
+  };
+  ta.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); }
+    if (e.key === 'Escape') { e.preventDefault(); refreshMessages(); }
+  });
+  ta.addEventListener('input', () => autosize(ta));
+  const wrap = h('div', { class: 'edit-wrap' }, ta, hint);
+  if (content) content.replaceWith(wrap); else body.append(wrap);
+  el.querySelector('.msg-actions')?.remove();
+  autosize(ta);
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+}
+
+async function confirmDelete(m) {
+  if (await confirmModal('Supprimer le message', 'Veux-tu vraiment supprimer ce message ?', 'Supprimer', true)) deleteMessage(m);
+}
+
+function autosize(ta) {
+  ta.style.height = 'auto';
+  ta.style.height = Math.min(ta.scrollHeight, 300) + 'px';
+}
+
+function renderTyping() {
+  const el = document.querySelector('.chat .typing');
+  if (!el) return;
+  const ids = [...S.typing.keys()];
+  if (!ids.length) { el.replaceChildren(); return; }
+  const names = ids.map(nameOf);
+  const text = names.length === 1 ? `${names[0]} est en train d'écrire…`
+    : names.length <= 3 ? `${names.join(', ')} sont en train d'écrire…` : 'Plusieurs personnes écrivent…';
+  el.replaceChildren(h('span', { class: 'dots' }, h('i'), h('i'), h('i')), h('strong', null, text));
+}
+
+/* ------------------------------ Zone de saisie ------------------------ */
+function buildComposer(key, placeholder) {
+  const ta = h('textarea', { rows: 1, placeholder, maxlength: 4000 });
+  const fileInput = h('input', { type: 'file', multiple: true, hidden: true });
+  fileInput.addEventListener('change', () => { addFiles([...fileInput.files]); fileInput.value = ''; });
+
+  const send = () => {
+    const text = ta.value.trim();
+    const files = S.pendingFiles.slice();
+    if (!text && !files.length) return;
+    if (text.length > 4000) return toast('Message trop long (4000 caractères maximum).', 'error');
+    const reply = S.replyTo ? S.replyTo.id : null;
+    ta.value = '';
+    autosize(ta);
+    S.pendingFiles = [];
+    S.replyTo = null;
+    renderComposerExtras();
+    sendMessage(key, text, files, reply);
+  };
+
+  ta.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); return; }
+    if (e.key === 'Escape') { S.replyTo = null; S.pendingFiles = []; renderComposerExtras(); }
+    if (e.key === 'ArrowUp' && !ta.value) {
+      const b = box(key);
+      const last = [...b.list].reverse().find(m => m.author_id === S.me.id && !m.pending && !m.failed);
+      const el = last && document.querySelector(`.msg[data-id="${last.id}"]`);
+      if (el) { e.preventDefault(); startEdit(last, el); }
+    }
+  });
+  ta.addEventListener('input', () => { autosize(ta); if (ta.value) sendTyping(); });
+  ta.addEventListener('paste', e => {
+    const files = [...(e.clipboardData?.files || [])];
+    if (files.length) { e.preventDefault(); addFiles(files); }
+  });
+
+  const emojiBtn = tip(h('button', { class: 'icon-btn', onclick: e => openEmojiPicker(e.currentTarget, emo => insertAtCursor(ta, emo)) }, icon('smile', 22)), 'Émojis');
+  const comp = h('div', { class: 'composer' },
+    h('div', { class: 'composer-extras' }),
+    h('div', { class: 'composer-box' },
+      tip(h('button', { class: 'icon-btn attach', onclick: () => fileInput.click() }, icon('plus', 20)), 'Envoyer un fichier'),
+      ta, emojiBtn, fileInput));
+  setTimeout(() => ta.focus(), 0);
+  return comp;
+}
+
+function insertAtCursor(ta, text) {
+  const s = ta.selectionStart ?? ta.value.length;
+  const e = ta.selectionEnd ?? ta.value.length;
+  ta.value = ta.value.slice(0, s) + text + ta.value.slice(e);
+  ta.selectionStart = ta.selectionEnd = s + text.length;
+  ta.focus();
+  autosize(ta);
+}
+
+function addFiles(files) {
+  if (!document.querySelector('.composer')) return;
+  for (const f of files) {
+    if (f.size > 50 * 1024 * 1024) { toast(`« ${f.name} » dépasse 50 Mo.`, 'error'); continue; }
+    if (S.pendingFiles.length >= 10) { toast('10 fichiers maximum par message.', 'error'); break; }
+    S.pendingFiles.push(f);
+  }
+  renderComposerExtras();
+  document.querySelector('.composer textarea')?.focus();
+}
+
+function renderComposerExtras() {
+  const el = document.querySelector('.composer-extras');
+  if (!el) return;
+  const parts = [];
+  if (S.pendingFiles.length) {
+    parts.push(h('div', { class: 'pending-files' }, S.pendingFiles.map((f, i) => {
+      const preview = f.type.startsWith('image/') ? h('img', { src: URL.createObjectURL(f) }) : icon('file', 32);
+      return h('div', { class: 'pending-file' }, preview,
+        h('span', { class: 'ellipsis' }, f.name),
+        h('small', null, fmtSize(f.size)),
+        h('button', { class: 'remove', onclick: () => { S.pendingFiles.splice(i, 1); renderComposerExtras(); } }, icon('x', 14)));
+    })));
+  }
+  if (S.replyTo) {
+    parts.push(h('div', { class: 'reply-bar' },
+      h('span', null, 'Réponse à ', h('strong', null, nameOf(S.replyTo.author_id))),
+      h('button', { class: 'icon-btn small', onclick: () => { S.replyTo = null; renderComposerExtras(); } }, icon('x', 14))));
+  }
+  el.replaceChildren(...parts);
+}
+
+function setupDragDrop() {
+  const overlay = h('div', { class: 'drop-overlay' }, h('div', null, icon('clip', 40), h('p', null, 'Dépose tes fichiers pour les envoyer')));
+  document.body.append(overlay);
+  let depth = 0;
+  document.addEventListener('dragenter', e => {
+    if (![...(e.dataTransfer?.types || [])].includes('Files') || !document.querySelector('.composer')) return;
+    depth++;
+    overlay.classList.add('show');
+  });
+  document.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) overlay.classList.remove('show'); });
+  document.addEventListener('dragover', e => e.preventDefault());
+  document.addEventListener('drop', e => {
+    e.preventDefault();
+    depth = 0;
+    overlay.classList.remove('show');
+    const files = [...(e.dataTransfer?.files || [])];
+    if (files.length) addFiles(files);
+  });
+}
+
+/* ------------------------------ Amis ---------------------------------- */
+function renderFriends(main) {
+  const tab = S.view.tab || 'online';
+  const pendingIn = S.friends.filter(f => f.status === 'pending' && f.addressee === S.me.id);
+  const tabBtn = (id, label, badge) => h('button', {
+    class: 'tab' + (tab === id ? ' active' : '') + (id === 'add' ? ' add' : ''),
+    onclick: () => { S.view.tab = id; renderMain(); },
+  }, label, badge ? h('span', { class: 'badge inline' }, badge) : null);
+
+  const head = h('header', { class: 'main-head' },
+    icon('friends', 22), h('h3', null, 'Amis'), h('div', { class: 'head-sep' }),
+    tabBtn('online', 'En ligne'), tabBtn('all', 'Tous'), tabBtn('pending', 'En attente', pendingIn.length), tabBtn('add', 'Ajouter un ami'));
+
+  let content;
+  if (tab === 'add') {
+    const input = h('input', { class: 'input', placeholder: "Nom d'utilisateur, ex. hiryonn", maxlength: 33 });
+    const msg = h('div', { class: 'add-msg' });
+    const submit = async e => {
+      e.preventDefault();
+      msg.className = 'add-msg';
+      msg.textContent = '';
+      try {
+        const p = await sendFriendRequest(input.value);
+        msg.classList.add('ok');
+        msg.textContent = p ? `Demande d'ami envoyée à ${p.display_name || p.username} !` : 'Demande acceptée !';
+        input.value = '';
+      } catch (err) {
+        msg.classList.add('err');
+        msg.textContent = friendlyError(err);
+      }
+    };
+    content = h('div', { class: 'friends-add' },
+      h('h2', null, 'Ajouter un ami'),
+      h('p', { class: 'muted' }, `Tu peux ajouter des amis grâce à leur nom d'utilisateur. Le tien : @${S.me.username}`),
+      h('form', { class: 'add-row', onsubmit: submit }, input, h('button', { class: 'btn', type: 'submit' }, "Envoyer une demande d'ami")),
+      msg);
+    setTimeout(() => input.focus(), 0);
+  } else {
+    let list;
+    if (tab === 'pending') list = S.friends.filter(f => f.status === 'pending');
+    else list = S.friends.filter(f => f.status === 'accepted' && (tab === 'all' || statusOf(friendOf(f)) !== 'offline'));
+    list.sort((a, b) => nameOf(friendOf(a)).localeCompare(nameOf(friendOf(b))));
+    const title = tab === 'pending' ? `En attente — ${list.length}` : tab === 'all' ? `Tous les amis — ${list.length}` : `En ligne — ${list.length}`;
+    content = h('div', { class: 'friends-list' },
+      h('div', { class: 'list-title' }, title),
+      list.length ? list.map(friendRow) : h('div', { class: 'empty-main' },
+        h('div', { class: 'empty-art' }, icon('friends', 56)),
+        h('p', { class: 'muted' }, tab === 'pending' ? "Aucune demande d'ami en attente."
+          : tab === 'online' ? "Aucun ami en ligne pour l'instant." : "Tu n'as pas encore d'amis ici. Clique sur « Ajouter un ami » !")));
+  }
+  main.replaceChildren(head, h('div', { class: 'friends-body' }, content));
+}
+
+function friendRow(f) {
+  const uid = friendOf(f);
+  const p = profile(uid);
+  const incoming = f.status === 'pending' && f.addressee === S.me.id;
+  const outgoing = f.status === 'pending' && f.requester === S.me.id;
+  const sub = incoming ? "Demande d'ami reçue" : outgoing ? "Demande d'ami envoyée" : (p.status_text || STATUS_LABEL[statusOf(uid)]);
+  const actions = [];
+  if (f.status === 'accepted') {
+    actions.push(tip(h('button', { class: 'round-icon', onclick: e => { e.stopPropagation(); openDm(uid); } }, icon('message', 18)), 'Envoyer un message'));
+    actions.push(tip(h('button', { class: 'round-icon', onclick: async e => { e.stopPropagation(); await openDm(uid); startDmCall(S.view.threadId, false); } }, icon('phone', 18)), 'Appeler'));
+    actions.push(tip(h('button', { class: 'round-icon danger', onclick: async e => {
+      e.stopPropagation();
+      if (await confirmModal("Retirer l'ami", `Retirer ${nameOf(uid)} de tes amis ?`, 'Retirer', true)) removeFriend(f);
+    } }, icon('x', 18)), "Retirer l'ami"));
+  } else if (incoming) {
+    actions.push(tip(h('button', { class: 'round-icon ok', onclick: e => { e.stopPropagation(); acceptFriend(f); } }, icon('check', 18)), 'Accepter'));
+    actions.push(tip(h('button', { class: 'round-icon danger', onclick: e => { e.stopPropagation(); removeFriend(f); } }, icon('x', 18)), 'Refuser'));
+  } else {
+    actions.push(tip(h('button', { class: 'round-icon danger', onclick: e => { e.stopPropagation(); removeFriend(f); } }, icon('x', 18)), 'Annuler'));
+  }
+  return h('div', { class: 'friend-row', onclick: () => f.status === 'accepted' && openDm(uid) },
+    avatarEl(uid, 36, { status: f.status === 'accepted' }),
+    h('div', { class: 'friend-text' },
+      h('div', null, h('strong', null, nameOf(uid)), h('span', { class: 'muted uname' }, ' @' + p.username)),
+      h('small', { class: 'muted' }, sub)),
+    h('div', { class: 'friend-actions' }, actions));
+}
+
+/* ------------------------------ Membres ------------------------------- */
+function renderMembers() {
+  const el = $('#members');
+  if (!el) return;
+  const v = S.view;
+  const c = v.kind === 'server' ? channelById(v.channelId) : null;
+  const show = v.kind === 'server' && S.showMembers && (!c || c.kind === 'text');
+  el.classList.toggle('hidden', !show);
+  if (!show) { el.replaceChildren(); return; }
+  const s = serverById(v.serverId);
+  const ids = S.members.get(v.serverId) || [];
+  const online = ids.filter(id => statusOf(id) !== 'offline');
+  const offline = ids.filter(id => statusOf(id) === 'offline');
+  const sortFn = (a, b) => nameOf(a).localeCompare(nameOf(b));
+  const row = id => h('div', { class: 'member' + (statusOf(id) === 'offline' ? ' offline' : ''), onclick: e => openProfileCard(id, e.currentTarget) },
+    avatarEl(id, 32, { status: true }),
+    h('div', { class: 'member-text' },
+      h('span', { class: 'ellipsis' }, nameOf(id), s && s.owner_id === id ? tip(h('span', { class: 'crown' }, icon('crown', 14)), 'Propriétaire du serveur') : null),
+      profile(id).status_text ? h('small', { class: 'ellipsis' }, profile(id).status_text) : null));
+  el.replaceChildren(
+    h('div', { class: 'list-title' }, `En ligne — ${online.length}`), ...online.sort(sortFn).map(row),
+    ...(offline.length ? [h('div', { class: 'list-title' }, `Hors ligne — ${offline.length}`)] : []), ...offline.sort(sortFn).map(row));
+}
+
+/* ------------------------------ Appel entrant ------------------------- */
+function showCallToast(t, room) {
+  const el = h('div', { class: 'call-toast', dataset: { room } },
+    avatarEl(t.other, 64),
+    h('strong', null, nameOf(t.other)),
+    h('span', { class: 'muted' }, "t'appelle…"),
+    h('div', { class: 'row' },
+      tip(h('button', { class: 'round-btn hangup', onclick: () => { S.ignoredCalls.add(room); checkIncomingCalls(); } }, icon('hangup', 22)), 'Ignorer'),
+      tip(h('button', { class: 'round-btn accept', onclick: () => { el.remove(); startDmCall(t.id, false); } }, icon('phone', 22)), 'Rejoindre')));
+  document.body.append(el);
+  if (settings.notifications && settings.status !== 'dnd' && !document.hasFocus() && 'Notification' in window && Notification.permission === 'granted') {
+    const n = new Notification(`${nameOf(t.other)} t'appelle`, { body: 'Clique pour ouvrir Ednid Chat', silent: true });
+    n.onclick = () => { window.ednid?.show(); go({ kind: 'dm', threadId: t.id }); };
+    window.ednid?.flash();
+  }
+}
