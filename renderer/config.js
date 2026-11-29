@@ -4,8 +4,8 @@
 // tes amis n'auront rien à configurer.
 // Laisse vide pour que l'appli les demande au premier lancement.
 window.EDNID_CONFIG = {
-  supabaseUrl: '',
-  supabaseAnonKey: '',
+  supabaseUrl: 'https://waldhuqnmvgswzvljzgg.supabase.co',
+  supabaseAnonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndhbGRodXFubXZnc3d6dmxqemdnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5NjYyMzIsImV4cCI6MjExMTU0MjIzMn0.L0Y5Hu1PXWlLUI9dVfbd-evJXAwPPwPQCETVmwhIoOA',
 
   // Serveurs utilisés pour relier les appels vocaux / vidéo.
   // Si un ami n'arrive pas à se connecter en vocal (box ou réseau strict),

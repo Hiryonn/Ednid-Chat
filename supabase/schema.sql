@@ -313,6 +313,12 @@ create policy friends_delete on public.friendships for delete to authenticated
   using (auth.uid() in (requester, addressee));
 
 -- ----------------------------------------------------------------------
+--  Accès de l'application aux tables (les règles ci-dessus filtrent les lignes)
+-- ----------------------------------------------------------------------
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+
+-- ----------------------------------------------------------------------
 --  Temps réel : l'application est prévenue des changements de ces tables
 -- ----------------------------------------------------------------------
 do $$
