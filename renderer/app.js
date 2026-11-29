@@ -63,6 +63,14 @@ const S = {
   ignoredCalls: new Set(),
   showMembers: LS.get('showMembers', true),
   stageFocus: null,
+  roles: new Map(),         // serverId -> rôles
+  memberRoles: new Map(),   // serverId -> Map(userId -> Set(roleId))
+  memberInfo: new Map(),    // serverId -> Map(userId -> { nickname, avatar_url, timeout_until, joined_at })
+  categories: new Map(),    // serverId -> catégories
+  reactions: new Map(),     // messageId -> Map(emoji -> Set(userId))
+  collapsed: new Set(LS.get('collapsed', [])),
+  search: null,             // { key, query, results }
+  myEmail: '',
 };
 const $ = sel => document.querySelector(sel);
 
@@ -267,10 +275,22 @@ async function loadServers() {
     S.servers = [];
     S.channels.clear();
   } else {
-    const [{ data: servers }, { data: channels }] = await Promise.all([
+    const [{ data: servers }, { data: channels }, { data: cats }, { data: roles }] = await Promise.all([
       sb.from('servers').select('*').in('id', ids),
       sb.from('channels').select('*').in('server_id', ids).order('position').order('created_at'),
+      sb.from('categories').select('*').in('server_id', ids).order('position').order('created_at'),
+      sb.from('roles').select('*').in('server_id', ids).order('position', { ascending: false }),
     ]);
+    S.categories.clear();
+    for (const c of cats || []) {
+      if (!S.categories.has(c.server_id)) S.categories.set(c.server_id, []);
+      S.categories.get(c.server_id).push(c);
+    }
+    S.roles.clear();
+    for (const r of roles || []) {
+      if (!S.roles.has(r.server_id)) S.roles.set(r.server_id, []);
+      S.roles.get(r.server_id).push(r);
+    }
     const order = new Map(ids.map((id, i) => [id, i]));
     S.servers = (servers || []).sort((a, b) => order.get(a.id) - order.get(b.id));
     S.channels.clear();
@@ -285,14 +305,31 @@ async function loadServers() {
   }
   renderRail();
   renderSidebar();
+  if (S.view.kind === 'server') { renderMembers(); refreshMessages(); }
 }
 
 async function loadMembers(serverId) {
-  const { data } = await sb.from('server_members').select('user_id').eq('server_id', serverId);
+  const [{ data }, { data: mr }] = await Promise.all([
+    sb.from('server_members').select('user_id, nickname, avatar_url, timeout_until, joined_at').eq('server_id', serverId),
+    sb.from('member_roles').select('user_id, role_id').eq('server_id', serverId),
+  ]);
   const ids = (data || []).map(r => r.user_id);
   await ensureProfiles(ids);
   S.members.set(serverId, ids);
-  if (S.view.kind === 'server' && S.view.serverId === serverId) renderMembers();
+  S.memberInfo.set(serverId, new Map((data || []).map(r => [r.user_id, r])));
+  const byUser = new Map();
+  for (const r of mr || []) {
+    if (!byUser.has(r.user_id)) byUser.set(r.user_id, new Set());
+    byUser.get(r.user_id).add(r.role_id);
+  }
+  S.memberRoles.set(serverId, byUser);
+  if (S.view.kind === 'server' && S.view.serverId === serverId) {
+    renderMembers();
+    renderSidebar();
+    refreshMessages();
+    refreshComposerState();
+  }
+  window.dispatchEvent(new CustomEvent('members-loaded', { detail: serverId }));
 }
 
 async function loadFriends() {
@@ -359,6 +396,7 @@ async function fetchMessages(key, before) {
   if (error) throw error;
   const list = (data || []).reverse();
   await ensureProfiles(list.map(m => m.author_id));
+  await loadReactions(list.map(m => m.id));
   const replyIds = list.map(m => m.reply_to).filter(Boolean);
   if (replyIds.length) {
     const known = new Set(list.map(m => m.id));
@@ -413,6 +451,48 @@ function reloadCurrentMessages() {
   const b = box(key);
   b.loaded = false;
   ensureMessages(key).then(() => refreshMessages(true));
+}
+
+async function loadReactions(ids) {
+  if (!ids.length) return;
+  for (const id of ids) S.reactions.delete(id);
+  const { data } = await sb.from('reactions').select('message_id, user_id, emoji').in('message_id', ids);
+  for (const r of data || []) addReactionLocal(r);
+}
+function addReactionLocal(r) {
+  if (!S.reactions.has(r.message_id)) S.reactions.set(r.message_id, new Map());
+  const m = S.reactions.get(r.message_id);
+  if (!m.has(r.emoji)) m.set(r.emoji, new Set());
+  m.get(r.emoji).add(r.user_id);
+}
+function removeReactionLocal(r) {
+  const m = S.reactions.get(r.message_id);
+  if (!m || !m.has(r.emoji)) return;
+  m.get(r.emoji).delete(r.user_id);
+  if (!m.get(r.emoji).size) m.delete(r.emoji);
+}
+async function toggleReaction(m, emoji) {
+  const mine = S.reactions.get(m.id)?.get(emoji)?.has(S.me.id);
+  const row = { message_id: m.id, user_id: S.me.id, emoji };
+  if (mine) {
+    removeReactionLocal(row);
+    refreshMessages();
+    const { error } = await sb.from('reactions').delete().eq('message_id', m.id).eq('user_id', S.me.id).eq('emoji', emoji);
+    if (error) { addReactionLocal(row); refreshMessages(); toast(friendlyError(error), 'error'); }
+  } else {
+    addReactionLocal(row);
+    refreshMessages();
+    const { error } = await sb.from('reactions').insert(row);
+    if (error) { removeReactionLocal(row); refreshMessages(); toast(friendlyError(error), 'error'); }
+  }
+}
+async function setPinned(m, value) {
+  const { error } = await sb.rpc('set_pinned', { mid: m.id, value });
+  if (error) return toast(friendlyError(error), 'error');
+  m.pinned = value;
+  m.pinned_at = value ? new Date().toISOString() : null;
+  toast(value ? 'Message épinglé.' : 'Message désépinglé.', 'info');
+  refreshMessages();
 }
 
 function findMessage(id) {
@@ -500,6 +580,11 @@ function subscribeDb() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'friendships' }, () => loadFriends())
     .on('postgres_changes', { event: '*', schema: 'public', table: 'servers' }, debounce(() => loadServers(), 300))
     .on('postgres_changes', { event: '*', schema: 'public', table: 'channels' }, debounce(() => loadServers(), 300))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'categories' }, debounce(() => loadServers(), 300))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'roles' }, debounce(() => loadServers().then(reloadOpenServerMembers), 300))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'member_roles' }, debounce(() => { loadServers(); reloadOpenServerMembers(); }, 300))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'invites' }, () => window.dispatchEvent(new Event('invites-changed')))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'reactions' }, onReactionChange)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'server_members' }, onMembersChange)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'dm_members' }, debounce(() => loadThreads(), 300))
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, ({ new: p }) => {
@@ -511,6 +596,17 @@ function subscribeDb() {
 }
 
 const reloadServersSoon = debounce(() => loadServers(), 300);
+function reloadOpenServerMembers() {
+  if (S.view.kind === 'server') loadMembers(S.view.serverId);
+}
+function onReactionChange(payload) {
+  if (payload.eventType === 'INSERT') addReactionLocal(payload.new);
+  else if (payload.eventType === 'DELETE') removeReactionLocal(payload.old);
+  const key = currentKey();
+  const b = key && S.messages.get(key);
+  const mid = (payload.new && payload.new.message_id) || (payload.old && payload.old.message_id);
+  if (b && b.list.some(m => m.id === mid)) refreshMessages();
+}
 function onMembersChange(payload) {
   const row = payload.new && payload.new.server_id ? payload.new : payload.old;
   if (row && row.user_id === S.me.id) reloadServersSoon();
@@ -847,6 +943,7 @@ async function openDm(userId) {
 /* ------------------------------ Navigation ---------------------------- */
 function go(view) {
   S.view = view;
+  S.search = null;
   S.replyTo = null;
   S.pendingFiles = [];
   if (view.kind === 'server' && view.channelId) {
@@ -876,7 +973,10 @@ function openServer(serverId) {
 
 function openChannel(c) {
   go({ kind: 'server', serverId: c.server_id, channelId: c.id });
-  if (c.kind === 'voice') joinVoice({ roomId: 'ch-' + c.id, serverId: c.server_id, channelId: c.id });
+  if (c.kind !== 'voice') return;
+  if (!can(c.server_id, P.CONNECT)) return toast("Tu n'as pas la permission de rejoindre les salons vocaux de ce serveur.", 'error');
+  if (timedOutUntil(c.server_id)) return toast('Tu es exclu temporairement : impossible de rejoindre le vocal.', 'error');
+  joinVoice({ roomId: 'ch-' + c.id, serverId: c.server_id, channelId: c.id });
 }
 
 function renderAllSoft() {

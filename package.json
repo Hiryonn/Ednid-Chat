@@ -1,7 +1,7 @@
 {
   "name": "ednid-chat",
   "productName": "Ednid Chat",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "description": "Messagerie façon Discord : serveurs, salons texte et vocaux, messages privés, amis, vidéo et partage d'écran.",
   "main": "main.js",
   "author": "Ednid Factory",

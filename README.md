@@ -4,9 +4,11 @@ Messagerie façon Discord pour la suite Ednid Factory : serveurs, salons texte e
 
 ## Ce qu'il fait
 
-- **Comptes** : inscription par e-mail, nom d'utilisateur unique, avatar, nom d'affichage, statut personnalisé, statut En ligne / Absent / Ne pas déranger.
-- **Serveurs** : création avec icône, invitation par code, salons textuels et vocaux, liste des membres en ligne / hors ligne. Le propriétaire peut renommer, supprimer, expulser, recréer le code d'invitation.
-- **Messages** : en temps réel, mise en forme (`**gras**`, `*italique*`, `__souligné__`, `~~barré~~`, `` `code` ``, blocs de code, `> citation`, `||spoiler||`), liens, mentions `@pseudo` et `@everyone`, réponses, modification, suppression, « … est en train d'écrire ».
+- **Profils** : avatar, bannière (image ou couleur), bio « À propos de moi », pronoms, statut personnalisé, pseudo et avatar différents par serveur ; changement du nom d'utilisateur, de l'e-mail et du mot de passe.
+- **Serveurs** : icône, bannière et description, salons textuels et vocaux rangés en catégories repliables (glisser-déposer pour réorganiser), sujet de salon, salons privés réservés à certains rôles.
+- **Rôles et permissions** : rôles colorés, affichés séparément dans la liste des membres, 15 permissions (administrateur, gérer le serveur / les rôles / les salons / les messages, expulser, bannir, exclure temporairement, inviter, écrire, joindre des fichiers, réagir, vocal, @everyone, pseudo). Hiérarchie : on ne gère que les rôles et membres en dessous de soi.
+- **Modération** : expulsion, bannissement avec raison (et levée), exclusion temporaire, invitations temporaires ou à usage limité.
+- **Messages** : réactions émoji, messages épinglés, recherche dans le salon, en temps réel, mise en forme (`**gras**`, `*italique*`, `__souligné__`, `~~barré~~`, `` `code` ``, blocs de code, `> citation`, `||spoiler||`), liens, mentions `@pseudo` et `@everyone`, réponses, modification, suppression, « … est en train d'écrire ».
 - **Fichiers** : images, vidéos, sons et tout fichier jusqu'à 50 Mo (bouton +, glisser-déposer ou coller une capture).
 - **Amis** : demandes par nom d'utilisateur, acceptation, liste en ligne, messages privés.
 - **Vocal** : salons vocaux et appels privés avec sonnerie, détection de la voix, couper le micro / sourdine, volume par personne (clic droit), suppression du bruit et de l'écho.
@@ -22,7 +24,7 @@ L'appli parle à un projet **Supabase** (gratuit) qui stocke comptes, serveurs, 
 ### 1. Créer le projet Supabase
 
 1. Crée un compte sur [supabase.com](https://supabase.com) puis **New project** (choisis une région en Europe, note le mot de passe de la base).
-2. Ouvre **SQL Editor** → **New query**, colle tout le contenu de [`supabase/schema.sql`](supabase/schema.sql) et clique sur **Run**. Ce fichier crée les tables, les règles de sécurité (chacun ne voit que ses serveurs et ses conversations), le temps réel et le stockage des fichiers.
+2. Ouvre **SQL Editor** → **New query**, colle tout le contenu de [`supabase/schema.sql`](supabase/schema.sql) et clique sur **Run**. Ce fichier crée (ou met à jour, il peut être relancé) les tables, les règles de sécurité (chacun ne voit que ses serveurs et ses conversations), le temps réel et le stockage des fichiers.
 3. Ouvre **Authentication** → **Sign In / Providers** → **Email** et décoche **Confirm email** (sinon chaque ami devra cliquer sur un lien reçu par e-mail avant de pouvoir se connecter, et l'envoi d'e-mails de l'offre gratuite est très limité).
 4. Ouvre **Project Settings** → **API** et copie **Project URL** et la clé **anon public**.
 

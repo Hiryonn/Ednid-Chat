@@ -3,10 +3,11 @@
  *  Ednid Chat — affichage
  * ===================================================================== */
 
-function avatarEl(userId, size = 32, { status = false, speaking = false } = {}) {
+function avatarEl(userId, size = 32, { status = false, speaking = false, sid = null } = {}) {
   const p = profile(userId);
   const el = h('div', { class: 'avatar' + (speaking ? ' speaking' : ''), style: { width: size + 'px', height: size + 'px' } });
-  if (p.avatar_url) el.append(h('img', { src: p.avatar_url, alt: '', draggable: 'false' }));
+  const url = serverAvatar(sid, userId) || p.avatar_url;
+  if (url) el.append(h('img', { src: url, alt: '', draggable: 'false' }));
   else {
     el.style.background = colorFor(userId);
     el.append(h('span', { style: { fontSize: Math.round(size * 0.4) + 'px' } }, initials(p.display_name || p.username)));
@@ -101,20 +102,36 @@ function renderSidebar() {
   if (S.view.kind === 'server') {
     const s = serverById(S.view.serverId);
     if (!s) return;
-    const owner = s.owner_id === S.me.id;
-    head.className = 'server-head';
+    const manage = can(s.id, P.MANAGE_CHANNELS);
+    head.className = 'server-head' + (s.banner_url ? ' with-banner' : '');
+    head.style.backgroundImage = s.banner_url ? `linear-gradient(rgba(0,0,0,.15), rgba(0,0,0,.55)), url("${s.banner_url}")` : '';
     head.replaceChildren(h('span', { class: 'ellipsis' }, s.name), icon('chevron', 18));
     head.onclick = () => openServerMenu(s, head);
 
-    const chans = S.channels.get(s.id) || [];
-    const section = (title, kind) => {
-      const list = chans.filter(c => c.kind === kind);
-      return h('div', { class: 'chan-section' },
-        h('div', { class: 'chan-title' }, h('span', null, title),
-          owner ? tip(h('button', { class: 'icon-btn small', onclick: () => openCreateChannel(s.id, kind) }, icon('plus', 16)), 'Créer un salon') : null),
-        list.map(c => channelRow(c, owner)));
-    };
-    body.replaceChildren(section('Salons textuels', 'text'), section('Salons vocaux', 'voice'));
+    const layout = serverLayout(s.id);
+    const loose = h('div', { class: 'chan-section loose' }, layout.loose.map(c => channelRow(c, manage)));
+    if (manage) makeDropTarget(loose, { type: 'loose-end', id: '__loose' });
+    const sections = layout.cats.map(({ cat, chans }) => {
+      const collapsed = S.collapsed.has(cat.id);
+      const title = h('div', { class: 'chan-title cat-title' + (collapsed ? ' collapsed' : ''), onclick: () => {
+        if (S.collapsed.has(cat.id)) S.collapsed.delete(cat.id); else S.collapsed.add(cat.id);
+        LS.set('collapsed', [...S.collapsed]);
+        renderSidebar();
+      } },
+      h('span', { class: 'cat-chev' }, icon('chevron', 12)), h('span', { class: 'ellipsis grow' }, cat.name),
+      manage ? tip(h('button', { class: 'icon-btn small cat-gear', onclick: e => { e.stopPropagation(); openEditCategory(cat); } }, icon('settings', 13)), 'Modifier la catégorie') : null,
+      manage ? tip(h('button', { class: 'icon-btn small', onclick: e => { e.stopPropagation(); openChannelEditor(s.id, null, 'text', cat.id); } }, icon('plus', 16)), 'Créer un salon') : null);
+      if (manage) { makeDraggable(title, { type: 'category', id: cat.id }); makeDropTarget(title, { type: 'category', id: cat.id }); }
+      const activeHidden = collapsed ? chans.filter(c => c.id === S.view.channelId || (c.kind === 'voice' && voiceUsers('ch-' + c.id).length)) : chans;
+      return h('div', { class: 'chan-section' }, title, activeHidden.map(c => channelRow(c, manage)));
+    });
+    const empty = !layout.loose.length && !layout.cats.length;
+    body.replaceChildren(
+      loose, sections,
+      empty ? h('div', { class: 'empty-side' }, 'Aucun salon visible pour toi ici.') : null,
+      manage ? h('div', { class: 'side-actions' },
+        h('button', { class: 'link-btn', onclick: () => openChannelEditor(s.id, null, 'text') }, icon('plus', 14), 'Salon'),
+        h('button', { class: 'link-btn', onclick: () => openCreateCategory(s.id) }, icon('plus', 14), 'Catégorie')) : null);
   } else {
     head.className = 'home-head';
     head.onclick = null;
@@ -144,18 +161,21 @@ function renderSidebar() {
   renderVoicePanel();
 }
 
-function channelRow(c, owner) {
+function channelRow(c, manage) {
   const active = S.view.kind === 'server' && S.view.channelId === c.id;
   const key = 'c:' + c.id;
+  const priv = c.allowed_roles && c.allowed_roles.length;
   const row = h('div', {
     class: 'chan' + (active ? ' active' : '') + (S.unread.has(key) && !active ? ' unread' : ''),
     onclick: () => openChannel(c),
   },
-  icon(c.kind === 'voice' ? 'volume' : 'hash', 18),
+  h('span', { class: 'chan-ico' }, icon(c.kind === 'voice' ? 'volume' : 'hash', 18), priv ? h('span', { class: 'chan-lock' }, icon('lock', 10)) : null),
   h('span', { class: 'ellipsis' }, c.name),
   S.mentions.has(key) ? h('span', { class: 'badge inline' }, '@') : null,
-  owner ? tip(h('button', { class: 'icon-btn small chan-gear', onclick: e => { e.stopPropagation(); openEditChannel(c); } }, icon('settings', 14)), 'Modifier le salon') : null);
+  manage ? tip(h('button', { class: 'icon-btn small chan-gear', onclick: e => { e.stopPropagation(); openChannelEditor(c.server_id, c); } }, icon('settings', 14)), 'Modifier le salon') : null);
+  if (priv) row.dataset.tip = 'Salon privé';
   const wrap = h('div', { class: 'chan-wrap', dataset: { channel: c.id } }, row);
+  if (manage) { makeDraggable(row, { type: 'channel', id: c.id }); makeDropTarget(row, { type: 'channel', id: c.id }); }
   if (c.kind === 'voice') wrap.append(voiceUserList(c));
   return wrap;
 }
@@ -167,8 +187,8 @@ function voiceUserList(c) {
   return h('div', { class: 'voice-users' }, users.map(u => {
     const speaking = live ? live.speaking.has(u.id) : false;
     return h('div', { class: 'voice-user', onclick: e => { e.stopPropagation(); openProfileCard(u.id, e.currentTarget); } },
-      avatarEl(u.id, 22, { speaking }),
-      h('span', { class: 'ellipsis' }, nameOf(u.id)),
+      avatarEl(u.id, 22, { speaking, sid: c.server_id }),
+      h('span', { class: 'ellipsis' }, displayName(u.id, c.server_id)),
       h('span', { class: 'vu-icons' },
         u.screen ? h('span', { class: 'live-tag' }, 'LIVE') : null,
         u.video ? icon('video', 14) : null,
@@ -251,8 +271,10 @@ function renderMain() {
     main.replaceChildren(
       h('header', { class: 'main-head' },
         icon('hash', 22), h('h3', null, c.name),
+        c.topic ? h('div', { class: 'head-topic ellipsis', title: c.topic }, c.topic) : null,
         h('div', { class: 'spacer' }),
-        tip(h('button', { class: 'icon-btn' + (S.showMembers ? ' on' : ''), onclick: () => { S.showMembers = !S.showMembers; LS.set('showMembers', S.showMembers); renderMain(); renderMembers(); } }, icon('friends', 20)), 'Liste des membres')),
+        ...headerTools(),
+        tip(h('button', { class: 'icon-btn' + (S.showMembers ? ' on' : ''), onclick: () => { S.showMembers = !S.showMembers; LS.set('showMembers', S.showMembers); S.search = null; renderMain(); renderMembers(); } }, icon('friends', 20)), 'Liste des membres')),
       buildChat('c:' + c.id, `Envoyer un message dans #${c.name}`));
   }
 }
@@ -268,12 +290,25 @@ function renderDm(main) {
       h('small', { class: 'muted head-sub' }, '@' + profile(t.other).username),
       h('div', { class: 'spacer' }),
       inThisCall ? null : tip(h('button', { class: 'icon-btn', onclick: () => startDmCall(t.id, false) }, icon('phone', 20)), 'Lancer un appel vocal'),
-      inThisCall ? null : tip(h('button', { class: 'icon-btn', onclick: () => startDmCall(t.id, true) }, icon('video', 20)), 'Lancer un appel vidéo')),
+      inThisCall ? null : tip(h('button', { class: 'icon-btn', onclick: () => startDmCall(t.id, true) }, icon('video', 20)), 'Lancer un appel vidéo'),
+      ...headerTools()),
     h('div', { id: 'dm-banner' }),
     h('div', { id: 'dm-stage' }),
     buildChat('t:' + t.id, `Envoyer un message à @${nameOf(t.other)}`));
   renderDmCallBanner();
   renderDmStage();
+}
+
+/* Boutons « messages épinglés » et recherche, en haut à droite */
+function headerTools() {
+  const input = h('input', { class: 'search-input', placeholder: 'Rechercher', value: S.search && S.search.key === currentKey() ? S.search.query : '' });
+  const go_ = debounce(() => runSearch(input.value), 350);
+  input.addEventListener('input', go_);
+  input.addEventListener('keydown', e => { if (e.key === 'Escape') { input.value = ''; S.search = null; renderMembers(); } });
+  return [
+    tip(h('button', { class: 'icon-btn', onclick: e => openPinned(e.currentTarget) }, icon('pin', 20)), 'Messages épinglés'),
+    h('div', { class: 'search-box' }, input, icon('search', 14)),
+  ];
 }
 
 function renderDmCallBanner() {
@@ -309,8 +344,8 @@ function renderVoiceChannel(main, c) {
     const users = voiceUsers(room);
     main.replaceChildren(head, h('div', { class: 'voice-splash' },
       h('h2', null, c.name),
-      h('p', { class: 'muted' }, users.length ? `${users.map(u => nameOf(u.id)).join(', ')} ${users.length > 1 ? 'sont' : 'est'} dans le salon.` : "Personne n'est dans le salon pour l'instant."),
-      h('button', { class: 'btn green big', onclick: () => joinVoice({ roomId: room, serverId: c.server_id, channelId: c.id }) }, 'Rejoindre le salon vocal')));
+      h('p', { class: 'muted' }, users.length ? `${users.map(u => displayName(u.id, c.server_id)).join(', ')} ${users.length > 1 ? 'sont' : 'est'} dans le salon.` : "Personne n'est dans le salon pour l'instant."),
+      h('button', { class: 'btn green big', onclick: () => openChannel(c) }, 'Rejoindre le salon vocal')));
     return;
   }
   main.replaceChildren(head, buildStage());
@@ -399,11 +434,11 @@ function renderStage() {
     t.el.classList.toggle('connecting', !p.me && p.state !== 'connected');
     if (t.avatarFor !== p.id + (profile(p.id).avatar_url || '')) {
       t.avatarFor = p.id + (profile(p.id).avatar_url || '');
-      t.el.querySelector('.tile-avatar').replaceChildren(avatarEl(p.id, 80));
+      t.el.querySelector('.tile-avatar').replaceChildren(avatarEl(p.id, 80, { sid: S.voice.serverId }));
     }
     t.el.querySelector('.tile-name').replaceChildren(
       w.screen ? icon('screen', 14) : null,
-      h('span', null, w.screen ? `Écran de ${nameOf(p.id)}` : nameOf(p.id) + (p.me ? ' (toi)' : '')),
+      h('span', null, w.screen ? `Écran de ${displayName(p.id, S.voice.serverId)}` : displayName(p.id, S.voice.serverId) + (p.me ? ' (toi)' : '')),
       !w.screen && p.deafened ? icon('headphonesOff', 14) : !w.screen && p.muted ? icon('micOff', 14) : null,
       !p.me && p.state !== 'connected' && p.state !== 'new' ? h('small', null, p.state === 'failed' ? 'échec' : 'connexion…') : null);
     if (focused && w.key !== focused) strip.append(t.el);
@@ -543,22 +578,24 @@ function messageEl(m, compact, names) {
   const mentioned = !mine && mentionsMe(m);
   const el = h('div', { class: 'msg' + (compact ? ' compact' : '') + (m.pending ? ' pending' : '') + (m.failed ? ' failed' : '') + (mentioned ? ' mentioned' : ''), dataset: { id: m.id } });
 
+  const sid = m.channel_id ? channelById(m.channel_id)?.server_id : null;
   if (m.reply_to) {
     const r = findMessage(m.reply_to);
     el.append(h('div', { class: 'reply-ref', onclick: () => jumpTo(m.reply_to) },
-      r ? avatarEl(r.author_id, 16) : null,
-      r ? h('strong', null, nameOf(r.author_id)) : null,
+      r ? avatarEl(r.author_id, 16, { sid }) : null,
+      r ? h('strong', { style: { color: roleColor(sid, r.author_id) || '' } }, displayName(r.author_id, sid)) : null,
       h('span', { class: 'ellipsis' }, r ? (r.content || '📎 Pièce jointe') : 'Message supprimé')));
   }
   const row = h('div', { class: 'msg-row' });
   if (compact) row.append(h('span', { class: 'msg-hover-time' }, fmtTime(m.created_at)));
-  else row.append(h('div', { class: 'msg-avatar', onclick: e => openProfileCard(m.author_id, e.currentTarget) }, avatarEl(m.author_id, 40)));
+  else row.append(h('div', { class: 'msg-avatar', onclick: e => openProfileCard(m.author_id, e.currentTarget) }, avatarEl(m.author_id, 40, { sid })));
 
   const bodyEl = h('div', { class: 'msg-body' });
   if (!compact) {
     bodyEl.append(h('div', { class: 'msg-head' },
-      h('span', { class: 'author', style: { color: colorFor(m.author_id) }, onclick: e => openProfileCard(m.author_id, e.currentTarget) }, nameOf(m.author_id)),
-      h('span', { class: 'time' }, fmtDate(m.created_at))));
+      h('span', { class: 'author', style: { color: sid ? (roleColor(sid, m.author_id) || '') : colorFor(m.author_id) }, onclick: e => openProfileCard(m.author_id, e.currentTarget) }, displayName(m.author_id, sid)),
+      h('span', { class: 'time' }, fmtDate(m.created_at)),
+      m.pinned ? tip(h('span', { class: 'pin-mark' }, icon('pin', 12)), 'Message épinglé') : null));
   }
   if (m.content) {
     const content = h('div', { class: 'msg-content' + (isEmojiOnly(m.content) ? ' jumbo' : ''), html: renderMarkdown(m.content, names) });
@@ -567,15 +604,29 @@ function messageEl(m, compact, names) {
   }
   if (m.attachments && m.attachments.length) bodyEl.append(h('div', { class: 'attachments' }, m.attachments.map(attachmentEl)));
   if (m.failed) bodyEl.append(h('div', { class: 'msg-failed' }, "Échec de l'envoi."));
+  const reacts = S.reactions.get(m.id);
+  const canReact = !sid || (can(sid, P.REACT) && !timedOutUntil(sid));
+  if (reacts && reacts.size) {
+    bodyEl.append(h('div', { class: 'reactions' }, [...reacts.entries()].map(([emo, users]) => {
+      const names = [...users].map(u => displayName(u, sid));
+      return tip(h('button', {
+        class: 'reaction' + (users.has(S.me.id) ? ' mine' : ''),
+        onclick: () => canReact ? toggleReaction(m, emo) : toast("Tu n'as pas la permission de réagir ici.", 'error'),
+      }, h('span', { class: 'r-emoji' }, emo), h('span', null, users.size)), `${names.slice(0, 6).join(', ')}${names.length > 6 ? '…' : ''} ${names.length > 1 ? 'ont' : 'a'} réagi avec ${emo}`);
+    }), canReact ? tip(h('button', { class: 'reaction add', onclick: e => openEmojiPicker(e.currentTarget, emo => toggleReaction(m, emo)) }, icon('smile', 16)), 'Ajouter une réaction') : null));
+  }
   row.append(bodyEl);
   el.append(row);
 
   if (!m.pending && !m.failed) {
-    const owner = m.channel_id && serverById(channelById(m.channel_id)?.server_id)?.owner_id === S.me.id;
+    const modo = sid ? can(sid, P.MANAGE_MESSAGES) : false;
+    const canPin = sid ? modo : true;
     el.append(h('div', { class: 'msg-actions' },
+      canReact ? tip(h('button', { onclick: e => openEmojiPicker(e.currentTarget, emo => toggleReaction(m, emo)) }, icon('smile', 16)), 'Ajouter une réaction') : null,
       tip(h('button', { onclick: () => startReply(m) }, icon('reply', 16)), 'Répondre'),
+      canPin ? tip(h('button', { onclick: () => setPinned(m, !m.pinned) }, icon('pin', 16)), m.pinned ? 'Désépingler' : 'Épingler') : null,
       mine ? tip(h('button', { onclick: () => startEdit(m, el) }, icon('edit', 16)), 'Modifier') : null,
-      mine || owner ? tip(h('button', { class: 'danger', onclick: e => e.shiftKey ? deleteMessage(m) : confirmDelete(m) }, icon('trash', 16)), 'Supprimer (Maj+clic : sans confirmation)') : null));
+      mine || modo ? tip(h('button', { class: 'danger', onclick: e => e.shiftKey ? deleteMessage(m) : confirmDelete(m) }, icon('trash', 16)), 'Supprimer (Maj+clic : sans confirmation)') : null));
   }
   return el;
 }
@@ -648,7 +699,7 @@ function renderTyping() {
   if (!el) return;
   const ids = [...S.typing.keys()];
   if (!ids.length) { el.replaceChildren(); return; }
-  const names = ids.map(nameOf);
+  const names = ids.map(id => displayName(id));
   const text = names.length === 1 ? `${names[0]} est en train d'écrire…`
     : names.length <= 3 ? `${names.join(', ')} sont en train d'écrire…` : 'Plusieurs personnes écrivent…';
   el.replaceChildren(h('span', { class: 'dots' }, h('i'), h('i'), h('i')), h('strong', null, text));
@@ -691,13 +742,38 @@ function buildComposer(key, placeholder) {
   });
 
   const emojiBtn = tip(h('button', { class: 'icon-btn', onclick: e => openEmojiPicker(e.currentTarget, emo => insertAtCursor(ta, emo)) }, icon('smile', 22)), 'Émojis');
-  const comp = h('div', { class: 'composer' },
+  const comp = h('div', { class: 'composer', dataset: { key } },
     h('div', { class: 'composer-extras' }),
     h('div', { class: 'composer-box' },
       tip(h('button', { class: 'icon-btn attach', onclick: () => fileInput.click() }, icon('plus', 20)), 'Envoyer un fichier'),
-      ta, emojiBtn, fileInput));
+      ta, emojiBtn, fileInput),
+    h('div', { class: 'composer-block' }));
+  setTimeout(() => refreshComposerState(), 0);
   setTimeout(() => ta.focus(), 0);
   return comp;
+}
+
+/* Exclusion temporaire / pas le droit d'écrire / pas le droit de joindre des fichiers */
+function refreshComposerState() {
+  const comp = document.querySelector('.composer');
+  if (!comp) return;
+  const key = comp.dataset.key;
+  const c = key && key.startsWith('c:') ? channelById(key.slice(2)) : null;
+  const sid = c ? c.server_id : null;
+  const block = comp.querySelector('.composer-block');
+  const boxEl = comp.querySelector('.composer-box');
+  let msg = '';
+  if (sid) {
+    const to = timedOutUntil(sid);
+    if (to) msg = `Tu es exclu temporairement de ce serveur jusqu’à ${to.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}${to.toDateString() !== new Date().toDateString() ? ' le ' + to.toLocaleDateString('fr-FR') : ''}.`;
+    else if (!can(sid, P.SEND)) msg = "Tu n'as pas la permission d'envoyer des messages dans ce salon.";
+    comp.querySelector('.attach').style.display = can(sid, P.ATTACH) ? '' : 'none';
+    clearTimeout(refreshComposerState._t);
+    if (to) refreshComposerState._t = setTimeout(refreshComposerState, Math.min(to - new Date() + 500, 2 ** 31 - 1));
+  }
+  block.textContent = msg;
+  block.style.display = msg ? '' : 'none';
+  boxEl.style.display = msg ? 'none' : '';
 }
 
 function insertAtCursor(ta, text) {
@@ -735,7 +811,7 @@ function renderComposerExtras() {
   }
   if (S.replyTo) {
     parts.push(h('div', { class: 'reply-bar' },
-      h('span', null, 'Réponse à ', h('strong', null, nameOf(S.replyTo.author_id))),
+      h('span', null, 'Réponse à ', h('strong', null, displayName(S.replyTo.author_id))),
       h('button', { class: 'icon-btn small', onclick: () => { S.replyTo = null; renderComposerExtras(); } }, icon('x', 14))));
   }
   el.replaceChildren(...parts);
@@ -848,22 +924,55 @@ function renderMembers() {
   if (!el) return;
   const v = S.view;
   const c = v.kind === 'server' ? channelById(v.channelId) : null;
-  const show = v.kind === 'server' && S.showMembers && (!c || c.kind === 'text');
+  const searching = S.search && S.search.key === currentKey();
+  const show = (v.kind === 'server' && (S.showMembers || searching) && (!c || c.kind === 'text')) || (v.kind === 'dm' && searching);
   el.classList.toggle('hidden', !show);
   if (!show) { el.replaceChildren(); return; }
-  const s = serverById(v.serverId);
-  const ids = S.members.get(v.serverId) || [];
-  const online = ids.filter(id => statusOf(id) !== 'offline');
-  const offline = ids.filter(id => statusOf(id) === 'offline');
-  const sortFn = (a, b) => nameOf(a).localeCompare(nameOf(b));
+  if (v.kind === 'dm') return renderSearchResults(el, null);
+  const sid = v.serverId;
+  if (S.search && S.search.key === currentKey()) return renderSearchResults(el, sid);
+  const s = serverById(sid);
+  const ids = S.members.get(sid) || [];
+  const sortFn = (a, b) => displayName(a, sid).localeCompare(displayName(b, sid));
   const row = id => h('div', { class: 'member' + (statusOf(id) === 'offline' ? ' offline' : ''), onclick: e => openProfileCard(id, e.currentTarget) },
-    avatarEl(id, 32, { status: true }),
+    avatarEl(id, 32, { status: true, sid }),
     h('div', { class: 'member-text' },
-      h('span', { class: 'ellipsis' }, nameOf(id), s && s.owner_id === id ? tip(h('span', { class: 'crown' }, icon('crown', 14)), 'Propriétaire du serveur') : null),
+      h('span', { class: 'ellipsis', style: { color: roleColor(sid, id) || '' } }, displayName(id, sid),
+        s && s.owner_id === id ? tip(h('span', { class: 'crown' }, icon('crown', 14)), 'Propriétaire du serveur') : null,
+        timedOutUntil(sid, id) ? tip(h('span', { class: 'to-ico' }, icon('clock', 13)), 'Exclu temporairement') : null),
       profile(id).status_text ? h('small', { class: 'ellipsis' }, profile(id).status_text) : null));
+  // Les membres en ligne sont regroupés sous leur rôle le plus haut « affiché séparément »
+  const hoisted = rolesOf(sid).filter(r => r.hoist);
+  const groups = new Map(hoisted.map(r => [r.id, []]));
+  const online = [];
+  const offline = [];
+  for (const id of ids) {
+    if (statusOf(id) === 'offline') { offline.push(id); continue; }
+    const top = memberRolesSorted(sid, id).find(r => r.hoist);
+    if (top) groups.get(top.id).push(id); else online.push(id);
+  }
+  const parts = [];
+  for (const r of hoisted) {
+    const list = groups.get(r.id);
+    if (!list.length) continue;
+    parts.push(h('div', { class: 'list-title' }, `${r.name} — ${list.length}`), ...list.sort(sortFn).map(row));
+  }
+  parts.push(h('div', { class: 'list-title' }, `En ligne — ${online.length}`), ...online.sort(sortFn).map(row));
+  if (offline.length) parts.push(h('div', { class: 'list-title' }, `Hors ligne — ${offline.length}`), ...offline.sort(sortFn).map(row));
+  el.replaceChildren(...parts);
+}
+
+function renderSearchResults(el, sid) {
+  const sr = S.search;
+  const names = mentionNames();
   el.replaceChildren(
-    h('div', { class: 'list-title' }, `En ligne — ${online.length}`), ...online.sort(sortFn).map(row),
-    ...(offline.length ? [h('div', { class: 'list-title' }, `Hors ligne — ${offline.length}`)] : []), ...offline.sort(sortFn).map(row));
+    h('div', { class: 'search-head' }, h('span', { class: 'list-title' }, sr.results ? `${sr.results.length} résultat${sr.results.length > 1 ? 's' : ''}` : 'Recherche…'),
+      tip(h('button', { class: 'icon-btn small', onclick: () => { S.search = null; const i = document.querySelector('.search-input'); if (i) i.value = ''; renderMembers(); } }, icon('x', 14)), 'Fermer la recherche')),
+    !sr.results ? h('div', { class: 'loading' }, h('div', { class: 'spinner' }))
+      : sr.results.length ? sr.results.map(m => h('div', { class: 'search-hit', onclick: () => jumpOrLoad(m) },
+        h('div', { class: 'row' }, avatarEl(m.author_id, 20, { sid }), h('strong', { style: { color: roleColor(sid, m.author_id) || '' } }, displayName(m.author_id, sid)), h('span', { class: 'muted small' }, fmtDate(m.created_at))),
+        h('div', { class: 'hit-text', html: renderMarkdown(m.content, names) })))
+        : h('p', { class: 'muted small', style: { padding: '8px' } }, `Aucun message ne contient « ${sr.query} ».`));
 }
 
 /* ------------------------------ Appel entrant ------------------------- */

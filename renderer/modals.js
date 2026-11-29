@@ -98,18 +98,22 @@ function menu(items) {
 }
 
 /* ------------------------------ Serveurs ------------------------------ */
-function imagePicker(initialUrl, label) {
+function imagePicker(initialUrl, label, variant = '') {
   let file = null;
-  const preview = h('div', { class: 'img-pick' + (initialUrl ? ' has' : '') });
+  let removed = false;
+  const preview = h('div', { class: 'img-pick ' + variant + (initialUrl ? ' has' : '') });
   if (initialUrl) preview.style.backgroundImage = `url("${initialUrl}")`;
   preview.append(h('span', null, label || 'Image'));
   const input = h('input', { type: 'file', accept: 'image/*', hidden: true });
   input.addEventListener('change', () => {
     file = input.files[0] || null;
-    if (file) { preview.style.backgroundImage = `url("${URL.createObjectURL(file)}")`; preview.classList.add('has'); }
+    if (file) { removed = false; preview.style.backgroundImage = `url("${URL.createObjectURL(file)}")`; preview.classList.add('has'); }
   });
   preview.addEventListener('click', () => input.click());
-  return { el: h('div', null, preview, input), get file() { return file; } };
+  const remove = variant === 'banner' ? h('button', { type: 'button', class: 'link-btn small', onclick: () => {
+    file = null; removed = true; preview.style.backgroundImage = ''; preview.classList.remove('has');
+  } }, 'Retirer l’image') : null;
+  return { el: h('div', { class: 'img-pick-wrap' }, preview, input, remove), get file() { return file; }, get removed() { return removed; } };
 }
 
 function openAddServer() {
@@ -151,11 +155,16 @@ function openAddServer() {
 }
 
 function openServerMenu(s, anchor) {
-  const owner = s.owner_id === S.me.id;
+  const sid = s.id;
+  const owner = isOwner(sid);
+  const anyAdmin = can(sid, P.MANAGE_SERVER) || can(sid, P.MANAGE_ROLES) || can(sid, P.KICK) || can(sid, P.BAN) || can(sid, P.TIMEOUT) || can(sid, P.CREATE_INVITE);
   openPopover(anchor, menu([
-    { label: 'Inviter des amis', icon: 'users', onClick: () => openInvite(s) },
-    owner && { label: 'Paramètres du serveur', icon: 'settings', onClick: () => openServerSettings(s) },
-    owner && { label: 'Créer un salon', icon: 'plus', onClick: () => openCreateChannel(s.id, 'text') },
+    can(sid, P.CREATE_INVITE) && { label: 'Inviter des amis', icon: 'users', onClick: () => openInvite(s) },
+    { label: anyAdmin ? 'Paramètres du serveur' : 'Membres du serveur', icon: 'settings', onClick: () => openServerSettings(s) },
+    can(sid, P.MANAGE_CHANNELS) && { label: 'Créer un salon', icon: 'plus', onClick: () => openChannelEditor(sid, null, 'text') },
+    can(sid, P.MANAGE_CHANNELS) && { label: 'Créer une catégorie', icon: 'plus', onClick: () => openCreateCategory(sid) },
+    '-',
+    { label: 'Modifier mon profil de serveur', icon: 'edit', onClick: () => openServerProfile(sid) },
     '-',
     !owner && { label: 'Quitter le serveur', icon: 'logout', danger: true, onClick: async () => {
       if (await confirmModal(`Quitter « ${s.name} »`, 'Tu ne pourras revenir qu\'avec une nouvelle invitation.', 'Quitter', true)) leaveServer(s);
@@ -167,101 +176,41 @@ function openServerMenu(s, anchor) {
 }
 
 function openInvite(s) {
+  const sid = s.id;
   const codeEl = h('input', { class: 'input code', value: s.invite_code, readonly: true });
   const copy = h('button', { class: 'btn', type: 'button', onclick: () => { navigator.clipboard.writeText(codeEl.value); copy.textContent = 'Copié !'; setTimeout(() => { copy.textContent = 'Copier'; }, 1500); } }, 'Copier');
   const body = h('div', { class: 'stack' },
     h('p', { class: 'muted' }, 'Envoie ce code à tes amis. Dans Ednid Chat, ils cliquent sur « + » puis « Rejoindre un serveur ».'),
-    h('div', { class: 'copy-row' }, codeEl, copy));
-  if (s.owner_id === S.me.id) {
-    body.append(h('a', { href: '#', class: 'small-link', onclick: async e => {
-      e.preventDefault();
-      const { data, error } = await sb.rpc('regenerate_invite', { sid: s.id });
-      if (error) return toast(friendlyError(error), 'error');
-      s.invite_code = data;
-      codeEl.value = data;
-      toast("Nouveau code créé : l'ancien ne marche plus.", 'info');
-    } }, 'Créer un nouveau code (désactive l\'ancien)'));
-  }
+    h('div', { class: 'copy-row' }, codeEl, copy),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
+        const { data, error } = await sb.rpc('create_invite', { sid, hours: 24, max_uses: 1 });
+        if (error) return toast(friendlyError(error), 'error');
+        codeEl.value = data;
+        navigator.clipboard.writeText(data).catch(() => {});
+        toast('Invitation à usage unique (24 h) créée et copiée.', 'info');
+      } }, 'Créer un code à usage unique'),
+      can(sid, P.MANAGE_SERVER) || can(sid, P.CREATE_INVITE) ? h('button', { class: 'link-btn', type: 'button', onclick: () => { modalStack[modalStack.length - 1]?.(); openServerSettings(s, 'invites'); } }, 'Gérer les invitations') : null));
   openModal({ title: `Inviter des amis sur ${s.name}`, body, cls: 'small' });
 }
 
-function openServerSettings(s) {
-  const name = h('input', { class: 'input', value: s.name, maxlength: 60 });
-  const pic = imagePicker(s.icon_url, 'Icône');
-  const err = formError();
-  openModal({
-    title: 'Paramètres du serveur', cls: 'small',
-    body: h('div', { class: 'stack center' }, pic.el, h('label', null, 'Nom du serveur'), name, err),
-    actions: [{ label: 'Annuler', kind: 'ghost' }, { label: 'Enregistrer', submit: true, onClick: async () => {
-      try {
-        const patch = { name: name.value.trim() || s.name };
-        if (pic.file) patch.icon_url = (await uploadFile(pic.file)).url;
-        const { error } = await sb.from('servers').update(patch).eq('id', s.id);
-        if (error) throw error;
-        await loadServers();
-      } catch (ex) { err.textContent = friendlyError(ex); return false; }
-    } }],
-  });
-}
-
-function openCreateChannel(serverId, kind = 'text') {
-  let k = kind;
-  const name = h('input', { class: 'input', placeholder: 'nouveau-salon', maxlength: 60 });
-  const err = formError();
-  const opt = (id, label, desc, ic) => {
-    const el = h('label', { class: 'kind-opt' + (k === id ? ' active' : '') },
-      icon(ic, 22), h('div', null, h('strong', null, label), h('small', null, desc)),
-      h('input', { type: 'radio', name: 'kind', checked: k === id }));
-    el.addEventListener('click', () => { k = id; for (const o of el.parentNode.children) o.classList.toggle('active', o === el); });
-    return el;
-  };
-  openModal({
-    title: 'Créer un salon', cls: 'small',
-    body: h('div', { class: 'stack' },
-      h('div', { class: 'kind-opts' },
-        opt('text', 'Textuel', 'Messages, images, fichiers', 'hash'),
-        opt('voice', 'Vocal', 'Voix, vidéo et partage d\'écran', 'volume')),
-      h('label', null, 'Nom du salon'), name, err),
-    actions: [{ label: 'Annuler', kind: 'ghost' }, { label: 'Créer le salon', submit: true, onClick: async () => {
-      if (!name.value.trim()) { err.textContent = 'Donne un nom au salon.'; return false; }
-      try { await createChannel(serverId, name.value, k); } catch (ex) { err.textContent = friendlyError(ex); return false; }
-    } }],
-  });
-}
-
-function openEditChannel(c) {
-  const name = h('input', { class: 'input', value: c.name, maxlength: 60 });
-  const err = formError();
-  openModal({
-    title: 'Modifier le salon', cls: 'small',
-    body: h('div', { class: 'stack' }, h('label', null, 'Nom du salon'), name, err,
-      h('button', { class: 'btn red outline', type: 'button', onclick: async () => {
-        if (!(await confirmModal('Supprimer le salon', `Supprimer #${c.name} et tous ses messages ?`, 'Supprimer', true))) return;
-        const { error } = await sb.from('channels').delete().eq('id', c.id);
-        if (error) return toast(friendlyError(error), 'error');
-        modalStack[modalStack.length - 1]?.();
-        if (S.voice && S.voice.channelId === c.id) leaveVoice();
-        await loadServers();
-        if (S.view.channelId === c.id) openServer(c.server_id);
-      } }, icon('trash', 16), 'Supprimer le salon')),
-    actions: [{ label: 'Annuler', kind: 'ghost' }, { label: 'Enregistrer', submit: true, onClick: async () => {
-      const v = c.kind === 'text' ? name.value.trim().toLowerCase().replace(/\s+/g, '-') : name.value.trim();
-      if (!v) { err.textContent = 'Le nom ne peut pas être vide.'; return false; }
-      const { error } = await sb.from('channels').update({ name: v }).eq('id', c.id);
-      if (error) { err.textContent = friendlyError(error); return false; }
-      await loadServers();
-      renderMain();
-    } }],
-  });
-}
+/* Compatibilité : anciens noms */
+function openCreateChannel(serverId, kind = 'text') { openChannelEditor(serverId, null, kind); }
+function openEditChannel(c) { openChannelEditor(c.server_id, c); }
 
 /* ------------------------------ Profils ------------------------------- */
+function bannerStyle(p, uid) {
+  if (p.banner_url) return { backgroundImage: `url("${p.banner_url}")`, backgroundSize: 'cover', backgroundPosition: 'center' };
+  return { background: p.banner_color || colorFor(uid) };
+}
+
 function openProfileCard(userId, anchor) {
   const p = profile(userId);
   const f = friendship(userId);
   const isMe = userId === S.me.id;
-  const s = S.view.kind === 'server' ? serverById(S.view.serverId) : null;
-  const canKick = s && s.owner_id === S.me.id && !isMe;
+  const sid = currentServerId();
+  const s = sid ? serverById(sid) : null;
+  const info = sid ? memberInfo(sid, userId) : null;
   const actions = h('div', { class: 'pc-actions' });
   if (!isMe) {
     actions.append(h('button', { class: 'btn small', onclick: () => { popoverClose?.(); openDm(userId); } }, icon('message', 16), 'Message'));
@@ -270,24 +219,40 @@ function openProfileCard(userId, anchor) {
     } }, icon('users', 16), 'Ajouter'));
     else if (f.status === 'pending' && f.addressee === S.me.id) actions.append(h('button', { class: 'btn small green', onclick: () => { popoverClose?.(); acceptFriend(f); } }, 'Accepter la demande'));
   } else {
-    actions.append(h('button', { class: 'btn small ghost', onclick: () => { popoverClose?.(); openSettings(); } }, 'Modifier mon profil'));
+    actions.append(h('button', { class: 'btn small ghost', onclick: () => { popoverClose?.(); openSettings('profile'); } }, 'Modifier mon profil'));
+    if (sid) actions.append(h('button', { class: 'btn small ghost', onclick: () => { popoverClose?.(); openServerProfile(sid); } }, 'Profil de serveur'));
   }
-  if (canKick) actions.append(h('button', { class: 'btn small red outline', onclick: async () => {
-    popoverClose?.();
-    if (await confirmModal('Expulser', `Expulser ${nameOf(userId)} de ${s.name} ?`, 'Expulser', true)) kickMember(s.id, userId);
-  } }, 'Expulser'));
+  const mod = [];
+  if (sid && info && outranks(sid, userId)) {
+    if (can(sid, P.TIMEOUT)) mod.push(tip(h('button', { class: 'icon-btn', onclick: () => { popoverClose?.(); moderate('timeout', sid, userId); } }, icon('clock', 17)), timedOutUntil(sid, userId) ? 'Modifier l’exclusion' : 'Exclure temporairement'));
+    if (can(sid, P.KICK)) mod.push(tip(h('button', { class: 'icon-btn', onclick: () => { popoverClose?.(); moderate('kick', sid, userId); } }, icon('logout', 17)), 'Expulser'));
+    if (can(sid, P.BAN)) mod.push(tip(h('button', { class: 'icon-btn danger', onclick: () => { popoverClose?.(); moderate('ban', sid, userId); } }, icon('ban', 17)), 'Bannir'));
+  }
+  const roles = sid && info ? memberRolesSorted(sid, userId) : [];
+  const nick = sid ? info?.nickname : null;
+  const to = sid ? timedOutUntil(sid, userId) : null;
   const card = h('div', { class: 'profile-card' },
-    h('div', { class: 'pc-banner', style: { background: colorFor(userId) } }),
-    h('div', { class: 'pc-avatar' }, avatarEl(userId, 80, { status: true })),
+    h('div', { class: 'pc-banner', style: bannerStyle(p, userId) }),
+    h('div', { class: 'pc-avatar' }, avatarEl(userId, 80, { status: true, sid })),
     h('div', { class: 'pc-body' },
-      h('h3', null, nameOf(userId)),
-      h('div', { class: 'muted' }, '@' + p.username),
+      h('h3', null, nick || nameOf(userId)),
+      h('div', { class: 'muted' }, '@' + p.username, p.pronouns ? h('span', null, ' · ' + p.pronouns) : null),
+      nick ? h('div', { class: 'muted small' }, 'Nom habituel : ' + nameOf(userId)) : null,
       p.status_text ? h('p', { class: 'pc-status' }, p.status_text) : null,
+      to ? h('div', { class: 'timeout-tag block' }, icon('clock', 12), ` Exclu jusqu’à ${to.toLocaleString('fr-FR', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}`) : null,
+      p.bio ? [h('div', { class: 'pc-sep' }), h('div', { class: 'pc-label' }, 'À propos de moi'), h('div', { class: 'pc-bio', html: renderMarkdown(p.bio) })] : null,
+      sid && info ? [h('div', { class: 'pc-sep' }),
+        h('div', { class: 'pc-label' }, 'Membre depuis'),
+        h('div', { class: 'small' }, `${new Date(info.joined_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })} sur ${s.name}`),
+        h('div', { class: 'pc-label' }, roles.length ? 'Rôles' : 'Aucun rôle'),
+        h('div', { class: 'role-chips' }, roles.map(r => h('span', { class: 'role-chip' }, h('span', { class: 'role-dot', style: { background: r.color || '#99aab5' } }), r.name)),
+          can(sid, P.MANAGE_ROLES) ? tip(h('button', { class: 'role-chip add', onclick: e => openRoleMenu(sid, userId, e.currentTarget) }, icon('plus', 12)), 'Gérer les rôles') : null)] : null,
+      h('div', { class: 'pc-sep' }),
       h('small', { class: 'muted' }, STATUS_LABEL[statusOf(userId)]),
-      actions));
+      h('div', { class: 'row pc-foot' }, actions, mod.length ? h('div', { class: 'pc-mod' }, mod) : null)));
   openPopover(anchor, card, { side: anchor && anchor.closest('#members') ? 'left' : 'right' });
   if (anchor && anchor.closest('#members')) {
-    const pop = document.querySelector('.popover:last-of-type');
+    const pop = card.closest('.popover');
     const r = anchor.getBoundingClientRect();
     pop.style.left = Math.max(8, r.left - pop.offsetWidth - 12) + 'px';
   }
@@ -317,7 +282,8 @@ function openVolumeMenu(userId, x, y) {
 }
 
 function openEmojiPicker(anchor, onPick) {
-  openPopover(anchor, h('div', { class: 'emoji-grid' }, EMOJIS.map(e => h('button', { type: 'button', onclick: () => onPick(e) }, e))), { side: 'top' });
+  // Maj+clic pour en choisir plusieurs d'affilée
+  openPopover(anchor, h('div', { class: 'emoji-grid' }, EMOJIS.map(e => h('button', { type: 'button', onclick: ev => { onPick(e); if (!ev.shiftKey) popoverClose?.(); } }, e))), { side: 'top' });
 }
 
 function openLightbox(a) {
@@ -366,7 +332,7 @@ function showScreenPicker(list) {
 }
 
 /* ------------------------------ Paramètres ---------------------------- */
-function openSettings(startTab = 'account') {
+function openSettings(startTab = 'profile') {
   let tab = startTab;
   let testStream = null;
   let testTimer = null;
@@ -387,40 +353,150 @@ function openSettings(startTab = 'account') {
     const item = (id, label) => h('button', { type: 'button', class: 'set-item' + (tab === id ? ' active' : ''), onclick: () => { tab = id; draw(); } }, label);
     nav.replaceChildren(
       h('div', { class: 'set-cat' }, 'Paramètres'),
-      item('account', 'Mon compte'), item('voice', 'Voix et vidéo'), item('notif', 'Notifications'),
+      item('profile', 'Mon profil'), item('account', 'Mon compte'), item('servers', 'Profils de serveur'),
+      h('div', { class: 'set-cat sub' }, 'Appli'),
+      item('voice', 'Voix et vidéo'), item('notif', 'Notifications'),
       h('div', { class: 'menu-sep' }),
       h('button', { type: 'button', class: 'set-item danger', onclick: async () => { if (await confirmModal('Déconnexion', 'Te déconnecter d\'Ednid Chat ?', 'Se déconnecter', true)) logout(); } }, 'Se déconnecter'),
       h('div', { class: 'set-version', id: 'set-version' }));
     window.ednid?.version().then(v => { const el = document.getElementById('set-version'); if (el) el.textContent = 'Ednid Chat ' + v; });
+    if (tab === 'profile') drawProfile();
     if (tab === 'account') drawAccount();
+    if (tab === 'servers') drawServerProfiles();
     if (tab === 'voice') drawVoice();
     if (tab === 'notif') drawNotif();
   };
 
-  const drawAccount = () => {
+  /* Profil : avatar, bannière, couleur, nom, pronoms, statut, bio + aperçu en direct */
+  const drawProfile = () => {
     const pic = imagePicker(S.me.avatar_url, 'Avatar');
+    const banner = imagePicker(S.me.banner_url, 'Bannière', 'banner');
+    let color = S.me.banner_color || colorFor(S.me.id);
+    const colorIn = h('input', { type: 'color', value: color });
     const dname = h('input', { class: 'input', value: S.me.display_name || '', maxlength: 32 });
+    const pronouns = h('input', { class: 'input', value: S.me.pronouns || '', maxlength: 40, placeholder: 'ex. il/lui, elle/elle, iel' });
     const status = h('input', { class: 'input', value: S.me.status_text || '', maxlength: 128, placeholder: 'ex. En train de jouer à mon jeu 🎮' });
+    const bio = h('textarea', { class: 'input', rows: 4, maxlength: 190, placeholder: 'Parle un peu de toi… (mise en forme possible : **gras**, *italique*, liens)' });
+    bio.value = S.me.bio || '';
+    const count = h('small', { class: 'muted' });
     const err = formError();
     const ok = h('div', { class: 'form-info' });
+    const preview = h('div', { class: 'profile-preview' });
+    const drawPreview = () => {
+      count.textContent = `${bio.value.length}/190`;
+      const fake = { ...S.me, display_name: dname.value || S.me.username, pronouns: pronouns.value, status_text: status.value, bio: bio.value, banner_color: color,
+        banner_url: banner.removed ? null : (banner.file ? URL.createObjectURL(banner.file) : S.me.banner_url) };
+      const avatarUrl = pic.file ? URL.createObjectURL(pic.file) : S.me.avatar_url;
+      const av = h('div', { class: 'avatar', style: { width: '80px', height: '80px', background: avatarUrl ? '' : colorFor(S.me.id) } },
+        avatarUrl ? h('img', { src: avatarUrl }) : h('span', { style: { fontSize: '32px' } }, initials(fake.display_name)));
+      preview.replaceChildren(h('div', { class: 'profile-card' },
+        h('div', { class: 'pc-banner', style: bannerStyle(fake, S.me.id) }),
+        h('div', { class: 'pc-avatar' }, av),
+        h('div', { class: 'pc-body' },
+          h('h3', null, fake.display_name), h('div', { class: 'muted' }, '@' + S.me.username, fake.pronouns ? ' · ' + fake.pronouns : ''),
+          fake.status_text ? h('p', { class: 'pc-status' }, fake.status_text) : null,
+          fake.bio ? [h('div', { class: 'pc-sep' }), h('div', { class: 'pc-label' }, 'À propos de moi'), h('div', { class: 'pc-bio', html: renderMarkdown(fake.bio) })] : null)));
+    };
+    for (const el of [dname, pronouns, status, bio]) el.addEventListener('input', drawPreview);
+    colorIn.addEventListener('input', () => { color = colorIn.value; drawPreview(); });
+    pane.addEventListener('change', drawPreview);
+    pane.addEventListener('click', () => setTimeout(drawPreview, 0));
     pane.replaceChildren(
-      h('h2', null, 'Mon compte'),
-      h('div', { class: 'account-card' },
-        h('div', { class: 'acc-avatar' }, pic.el),
+      h('h2', null, 'Mon profil'),
+      h('div', { class: 'profile-edit' },
         h('div', { class: 'stack grow' },
-          h('label', null, "Nom d'utilisateur"), h('div', { class: 'readonly' }, '@' + S.me.username),
+          h('div', { class: 'row', style: { alignItems: 'flex-start', gap: '20px' } },
+            h('div', { class: 'stack' }, h('label', null, 'Avatar'), pic.el),
+            h('div', { class: 'stack grow' }, h('label', null, 'Bannière'), banner.el,
+              h('div', { class: 'row' }, h('label', null, 'Couleur de bannière (sans image)'), colorIn))),
           h('label', null, "Nom d'affichage"), dname,
+          h('label', null, 'Pronoms'), pronouns,
           h('label', null, 'Statut personnalisé'), status,
+          h('div', { class: 'row' }, h('label', { class: 'grow' }, 'À propos de moi'), count), bio,
           err, ok,
           h('div', null, h('button', { class: 'btn', type: 'button', onclick: async () => {
             err.textContent = ''; ok.textContent = '';
             try {
-              const patch = { display_name: dname.value.trim() || S.me.username, status_text: status.value.trim() };
+              const patch = {
+                display_name: dname.value.trim() || S.me.username,
+                pronouns: pronouns.value.trim(),
+                status_text: status.value.trim(),
+                bio: bio.value.trim(),
+                banner_color: color,
+              };
               if (pic.file) patch.avatar_url = (await uploadFile(pic.file)).url;
+              if (banner.file) patch.banner_url = (await uploadFile(banner.file)).url;
+              else if (banner.removed) patch.banner_url = null;
               await updateProfile(patch);
               ok.textContent = 'Profil enregistré.';
             } catch (ex) { err.textContent = friendlyError(ex); }
-          } }, 'Enregistrer')))));
+          } }, 'Enregistrer'))),
+        h('div', { class: 'stack' }, h('label', null, 'Aperçu'), preview)));
+    drawPreview();
+  };
+
+  /* Compte : nom d'utilisateur, e-mail, mot de passe */
+  const drawAccount = async () => {
+    const { data: { user } } = await sb.auth.getUser().catch(() => ({ data: { user: null } }));
+    const email = user?.email || '';
+    const uname = h('input', { class: 'input', value: S.me.username, maxlength: 32 });
+    const unameMsg = h('div', { class: 'form-error' });
+    const mail = h('input', { class: 'input', type: 'email', value: email });
+    const mailMsg = h('div', { class: 'form-error' });
+    const cur = h('input', { class: 'input', type: 'password', placeholder: 'Mot de passe actuel', autocomplete: 'current-password' });
+    const p1 = h('input', { class: 'input', type: 'password', placeholder: 'Nouveau mot de passe (6 caractères minimum)', autocomplete: 'new-password' });
+    const p2 = h('input', { class: 'input', type: 'password', placeholder: 'Confirme le nouveau mot de passe', autocomplete: 'new-password' });
+    const passMsg = h('div', { class: 'form-error' });
+    const okMsg = (el, text) => { el.className = 'form-info'; el.textContent = text; };
+    const errMsg = (el, text) => { el.className = 'form-error'; el.textContent = text; };
+    if (tab !== 'account') return;
+    pane.replaceChildren(
+      h('h2', null, 'Mon compte'),
+      h('div', { class: 'cred-block' },
+        h('h3', null, "Nom d'utilisateur"),
+        h('p', { class: 'muted small' }, 'C’est le nom que tes amis utilisent pour t’ajouter. 2 à 32 caractères : lettres, chiffres, _ et .'),
+        h('div', { class: 'copy-row' }, uname, h('button', { class: 'btn', type: 'button', onclick: async () => {
+          const v = uname.value.trim();
+          if (v === S.me.username) return;
+          if (!/^[a-zA-Z0-9_.]{2,32}$/.test(v)) return errMsg(unameMsg, "Nom d'utilisateur invalide.");
+          const { data: free } = await sb.rpc('username_available', { name: v });
+          if (!free && v.toLowerCase() !== S.me.username.toLowerCase()) return errMsg(unameMsg, 'Ce nom est déjà pris.');
+          try { await updateProfile({ username: v }); okMsg(unameMsg, "Nom d'utilisateur changé."); } catch (ex) { errMsg(unameMsg, friendlyError(ex)); }
+        } }, 'Changer')), unameMsg),
+      h('div', { class: 'cred-block' },
+        h('h3', null, 'Adresse e-mail'),
+        h('p', { class: 'muted small' }, 'Sert à te connecter. Un lien de confirmation peut être envoyé à la nouvelle adresse.'),
+        h('div', { class: 'copy-row' }, mail, h('button', { class: 'btn', type: 'button', onclick: async () => {
+          const v = mail.value.trim();
+          if (!v || v === email) return;
+          const { error } = await sb.auth.updateUser({ email: v });
+          if (error) return errMsg(mailMsg, friendlyError(error));
+          okMsg(mailMsg, 'Demande envoyée. Si un e-mail de confirmation arrive, ouvre le lien pour valider la nouvelle adresse.');
+        } }, 'Changer')), mailMsg),
+      h('div', { class: 'cred-block' },
+        h('h3', null, 'Mot de passe'),
+        h('div', { class: 'stack' }, cur, p1, p2,
+          h('div', null, h('button', { class: 'btn', type: 'button', onclick: async () => {
+            if (p1.value.length < 6) return errMsg(passMsg, 'Le mot de passe doit faire au moins 6 caractères.');
+            if (p1.value !== p2.value) return errMsg(passMsg, 'Les deux mots de passe ne sont pas identiques.');
+            const check = await sb.auth.signInWithPassword({ email, password: cur.value });
+            if (check.error) return errMsg(passMsg, 'Mot de passe actuel incorrect.');
+            const { error } = await sb.auth.updateUser({ password: p1.value });
+            if (error) return errMsg(passMsg, friendlyError(error));
+            cur.value = p1.value = p2.value = '';
+            okMsg(passMsg, 'Mot de passe changé.');
+          } }, 'Changer le mot de passe')), passMsg)));
+  };
+
+  /* Profils de serveur : pseudo et avatar propres à chaque serveur */
+  const drawServerProfiles = () => {
+    pane.replaceChildren(h('h2', null, 'Profils de serveur'),
+      h('p', { class: 'muted small' }, 'Choisis un pseudo et un avatar différents sur chaque serveur. Les autres serveurs gardent ton profil habituel.'),
+      S.servers.length ? h('div', { class: 'server-profile-list' }, S.servers.map(srv => h('button', { type: 'button', class: 'server-profile-row', onclick: async () => { await loadMembers(srv.id); openServerProfile(srv.id); } },
+        serverIconEl(srv, 36), h('span', { class: 'grow ellipsis' }, srv.name),
+        memberInfo(srv.id, S.me.id)?.nickname ? h('span', { class: 'muted small' }, memberInfo(srv.id, S.me.id).nickname) : null,
+        icon('edit', 16))))
+        : h('p', { class: 'muted' }, 'Tu ne fais partie d’aucun serveur pour l’instant.'));
   };
 
   const select = (kind, current, onChange, devices) => {
