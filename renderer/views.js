@@ -13,7 +13,7 @@ function avatarEl(userId, size = 32, { status = false, speaking = false, sid = n
     el.append(h('span', { style: { fontSize: Math.round(size * 0.4) + 'px' } }, initials(p.display_name || p.username)));
   }
   if (status) el.append(h('i', { class: 'status-dot ' + statusOf(userId) }));
-  return el;
+  return applyDecoration(el, p.avatar_decoration, size);
 }
 
 function serverIconEl(s, size = 48) {
@@ -103,8 +103,9 @@ function renderSidebar() {
     const s = serverById(S.view.serverId);
     if (!s) return;
     const manage = can(s.id, P.MANAGE_CHANNELS);
-    head.className = 'server-head' + (s.banner_url ? ' with-banner' : '');
-    head.style.backgroundImage = s.banner_url ? `linear-gradient(rgba(0,0,0,.15), rgba(0,0,0,.55)), url("${s.banner_url}")` : '';
+    head.className = 'server-head' + (s.banner_url ? ' with-banner' : s.banner_color ? ' with-color' : '');
+    head.style.backgroundImage = s.banner_url ? `linear-gradient(rgba(0,0,0,.15), rgba(0,0,0,.55)), url("${s.banner_url}")`
+      : s.banner_color ? `linear-gradient(135deg, ${s.banner_color}, rgba(0,0,0,.35))` : '';
     head.replaceChildren(h('span', { class: 'ellipsis' }, s.name), icon('chevron', 18));
     head.onclick = () => openServerMenu(s, head);
 
@@ -169,7 +170,7 @@ function channelRow(c, manage) {
     class: 'chan' + (active ? ' active' : '') + (S.unread.has(key) && !active ? ' unread' : ''),
     onclick: () => openChannel(c),
   },
-  h('span', { class: 'chan-ico' }, icon(c.kind === 'voice' ? 'volume' : 'hash', 18), priv ? h('span', { class: 'chan-lock' }, icon('lock', 10)) : null),
+  h('span', { class: 'chan-ico' }, icon(kindIcon(c.kind), 18), priv ? h('span', { class: 'chan-lock' }, icon('lock', 10)) : null),
   h('span', { class: 'ellipsis' }, c.name),
   S.mentions.has(key) ? h('span', { class: 'badge inline' }, '@') : null,
   manage ? tip(h('button', { class: 'icon-btn small chan-gear', onclick: e => { e.stopPropagation(); openChannelEditor(c.server_id, c); } }, icon('settings', 14)), 'Modifier le salon') : null);
@@ -213,7 +214,7 @@ function renderUserPanel() {
   const me = h('div', { class: 'me', onclick: e => openStatusMenu(e.currentTarget) },
     avatarEl(S.me.id, 34, { status: true }),
     h('div', { class: 'me-text' },
-      h('span', { class: 'ellipsis' }, S.me.display_name || S.me.username),
+      styledName(S.me.id, S.me.display_name || S.me.username, null, { class: 'ellipsis' }),
       h('small', { class: 'ellipsis' }, STATUS_LABEL[settings.status] || S.me.username)));
   el.replaceChildren(me,
     tip(h('button', { class: 'icon-btn' + (muted ? ' danger' : ''), onclick: toggleMute }, icon(muted ? 'micOff' : 'mic', 20)), muted ? 'Réactiver le micro' : 'Couper le micro'),
@@ -268,14 +269,17 @@ function renderMain() {
       return;
     }
     if (c.kind === 'voice') return renderVoiceChannel(main, c);
+    if (c.kind === 'forum') return renderForum(main, c);
+    const announce = c.kind === 'announcement';
     main.replaceChildren(
       h('header', { class: 'main-head' },
-        icon('hash', 22), h('h3', null, c.name),
+        icon(kindIcon(c.kind), 22), h('h3', null, c.name),
         c.topic ? h('div', { class: 'head-topic ellipsis', title: c.topic }, c.topic) : null,
         h('div', { class: 'spacer' }),
+        announce ? h('button', { class: 'btn small ghost', onclick: () => openFollowChannel(c) }, icon('megaphone', 14), 'Suivre') : null,
         ...headerTools(),
         tip(h('button', { class: 'icon-btn' + (S.showMembers ? ' on' : ''), onclick: () => { S.showMembers = !S.showMembers; LS.set('showMembers', S.showMembers); S.search = null; renderMain(); renderMembers(); } }, icon('friends', 20)), 'Liste des membres')),
-      buildChat('c:' + c.id, `Envoyer un message dans #${c.name}`));
+      buildChat('c:' + c.id, `Envoyer un message dans ${announce ? '' : '#'}${c.name}`));
   }
 }
 
@@ -566,11 +570,23 @@ function welcomeBlock(key) {
       h('h1', null, other ? nameOf(other) : ''),
       h('p', { class: 'muted' }, other ? `C'est le début de ta conversation privée avec @${profile(other).username}.` : ''));
   }
+  if (kind === 'p') {
+    const p = postById(id);
+    const pc = p && channelById(p.channel_id);
+    return h('div', { class: 'welcome' },
+      h('div', { class: 'welcome-icon' }, icon('forum', 40)),
+      h('h1', null, p ? p.title : ''),
+      h('p', { class: 'muted' }, p ? `Publication de ${displayName(p.author_id)} dans ${pc ? pc.name : 'le forum'}, ${fmtDate(p.created_at).toLowerCase()}.` : ''),
+      p && (p.tags || []).length && pc ? h('div', { class: 'post-tags' }, p.tags.map(t => tagChip(pc, t))) : null);
+  }
   const c = channelById(id);
+  const announce = c && c.kind === 'announcement';
   return h('div', { class: 'welcome' },
-    h('div', { class: 'welcome-icon' }, icon('hash', 40)),
-    h('h1', null, `Bienvenue dans #${c ? c.name : ''} !`),
-    h('p', { class: 'muted' }, `C'est le début du salon #${c ? c.name : ''}.`));
+    h('div', { class: 'welcome-icon' }, icon(announce ? 'megaphone' : 'hash', 40)),
+    h('h1', null, `Bienvenue dans ${announce ? '' : '#'}${c ? c.name : ''} !`),
+    h('p', { class: 'muted' }, announce
+      ? 'Salon d’annonces : les annonceurs y écrivent, et chaque annonce peut être publiée vers les serveurs qui suivent ce salon (bouton « Suivre » en haut).'
+      : `C'est le début du salon #${c ? c.name : ''}.`));
 }
 
 function messageEl(m, compact, names) {
@@ -584,36 +600,55 @@ function messageEl(m, compact, names) {
     el.append(h('div', { class: 'reply-ref', onclick: () => jumpTo(m.reply_to) },
       r ? avatarEl(r.author_id, 16, { sid }) : null,
       r ? h('strong', { style: { color: roleColor(sid, r.author_id) || '' } }, displayName(r.author_id, sid)) : null,
-      h('span', { class: 'ellipsis' }, r ? (r.content || '📎 Pièce jointe') : 'Message supprimé')));
+      h('span', { class: 'ellipsis' }, r ? (emojiPlain(r.content) || (r.sticker ? 'Sticker' : '📎 Pièce jointe')) : 'Message supprimé')));
   }
   const row = h('div', { class: 'msg-row' });
+  const xp = m.crosspost && typeof m.crosspost === 'object' ? m.crosspost : null;
   if (compact) row.append(h('span', { class: 'msg-hover-time' }, fmtTime(m.created_at)));
-  else row.append(h('div', { class: 'msg-avatar', onclick: e => openProfileCard(m.author_id, e.currentTarget) }, avatarEl(m.author_id, 40, { sid })));
+  else if (xp) {
+    const av = h('div', { class: 'server-icon xp-icon', style: { width: '40px', height: '40px' } }, xp.icon ? h('img', { src: xp.icon, alt: '' }) : h('span', null, initials(xp.server)));
+    row.append(h('div', { class: 'msg-avatar' }, av));
+  } else row.append(h('div', { class: 'msg-avatar', onclick: e => openProfileCard(m.author_id, e.currentTarget) }, avatarEl(m.author_id, 40, { sid })));
 
   const bodyEl = h('div', { class: 'msg-body' });
-  if (!compact) {
+  if (!compact && xp) {
     bodyEl.append(h('div', { class: 'msg-head' },
-      h('span', { class: 'author', style: { color: sid ? (roleColor(sid, m.author_id) || '') : colorFor(m.author_id) }, onclick: e => openProfileCard(m.author_id, e.currentTarget) }, displayName(m.author_id, sid)),
+      h('span', { class: 'author' }, `${xp.server} #${xp.channel}`),
+      h('span', { class: 'xp-tag' }, icon('megaphone', 11), 'SUIVI'),
       h('span', { class: 'time' }, fmtDate(m.created_at)),
-      m.pinned ? tip(h('span', { class: 'pin-mark' }, icon('pin', 12)), 'Message épinglé') : null));
+      h('span', { class: 'muted small' }, 'par ' + nameOf(m.author_id))));
+  } else if (!compact) {
+    bodyEl.append(h('div', { class: 'msg-head' },
+      styledName(m.author_id, displayName(m.author_id, sid), sid ? (roleColor(sid, m.author_id) || '') : colorFor(m.author_id),
+        { class: 'author', onclick: e => openProfileCard(m.author_id, e.currentTarget) }),
+      h('span', { class: 'time' }, fmtDate(m.created_at)),
+      m.pinned ? tip(h('span', { class: 'pin-mark' }, icon('pin', 12)), 'Message épinglé') : null,
+      m.published_at ? tip(h('span', { class: 'xp-tag pub' }, icon('megaphone', 11), 'PUBLIÉ'), 'Publié vers les serveurs qui suivent ce salon') : null));
   }
   if (m.content) {
     const content = h('div', { class: 'msg-content' + (isEmojiOnly(m.content) ? ' jumbo' : ''), html: renderMarkdown(m.content, names) });
     if (m.edited_at) content.append(h('span', { class: 'edited' }, ' (modifié)'));
     bodyEl.append(content);
   }
+  if (m.sticker && m.sticker.url) bodyEl.append(h('div', { class: 'sticker-wrap' }, stickerEl(m.sticker)));
   if (m.attachments && m.attachments.length) bodyEl.append(h('div', { class: 'attachments' }, m.attachments.map(attachmentEl)));
   if (m.failed) bodyEl.append(h('div', { class: 'msg-failed' }, "Échec de l'envoi."));
   const reacts = S.reactions.get(m.id);
   const canReact = !sid || (can(sid, P.REACT) && !timedOutUntil(sid));
+  const react = (emo, sup) => toggleReaction(m, emo, sup);
   if (reacts && reacts.size) {
-    bodyEl.append(h('div', { class: 'reactions' }, [...reacts.entries()].map(([emo, users]) => {
+    const entries = [...reacts.entries()].sort((a, b) => (b[0][0] === '*') - (a[0][0] === '*'));
+    bodyEl.append(h('div', { class: 'reactions' }, entries.map(([key, users]) => {
+      const sup = key[0] === '*';
+      const emo = sup ? key.slice(1) : key;
       const names = [...users].map(u => displayName(u, sid));
-      return tip(h('button', {
-        class: 'reaction' + (users.has(S.me.id) ? ' mine' : ''),
-        onclick: () => canReact ? toggleReaction(m, emo) : toast("Tu n'as pas la permission de réagir ici.", 'error'),
-      }, h('span', { class: 'r-emoji' }, emo), h('span', null, users.size)), `${names.slice(0, 6).join(', ')}${names.length > 6 ? '…' : ''} ${names.length > 1 ? 'ont' : 'a'} réagi avec ${emo}`);
-    }), canReact ? tip(h('button', { class: 'reaction add', onclick: e => openEmojiPicker(e.currentTarget, emo => toggleReaction(m, emo)) }, icon('smile', 16)), 'Ajouter une réaction') : null));
+      const btn = h('button', {
+        class: 'reaction' + (sup ? ' super' : '') + (users.has(S.me.id) ? ' mine' : ''),
+        onclick: () => canReact ? toggleReaction(m, emo, sup) : toast("Tu n'as pas la permission de réagir ici.", 'error'),
+      }, emojiNode(emo), h('span', null, users.size));
+      if (sup) btn.addEventListener('mouseenter', () => superBurst(m.id, emo));
+      return tip(btn, `${names.slice(0, 6).join(', ')}${names.length > 6 ? '…' : ''} ${names.length > 1 ? 'ont' : 'a'} ${sup ? 'super-réagi' : 'réagi'} avec ${emojiLabel(emo)}`);
+    }), canReact ? tip(h('button', { class: 'reaction add', onclick: e => openEmojiPicker(e.currentTarget, react, { superToggle: true }) }, icon('smile', 16)), 'Ajouter une réaction') : null));
   }
   row.append(bodyEl);
   el.append(row);
@@ -621,11 +656,15 @@ function messageEl(m, compact, names) {
   if (!m.pending && !m.failed) {
     const modo = sid ? can(sid, P.MANAGE_MESSAGES) : false;
     const canPin = sid ? modo : true;
+    const ch = m.channel_id ? channelById(m.channel_id) : null;
+    const canPublish = ch && ch.kind === 'announcement' && !m.published_at && !xp && (mine || can(sid, P.ANNOUNCE));
     el.append(h('div', { class: 'msg-actions' },
-      canReact ? tip(h('button', { onclick: e => openEmojiPicker(e.currentTarget, emo => toggleReaction(m, emo)) }, icon('smile', 16)), 'Ajouter une réaction') : null,
+      canReact ? tip(h('button', { onclick: e => openEmojiPicker(e.currentTarget, react, { superToggle: true }) }, icon('smile', 16)), 'Ajouter une réaction') : null,
+      canReact ? tip(h('button', { class: 'super-btn', onclick: e => openEmojiPicker(e.currentTarget, emo => toggleReaction(m, emo, true)) }, icon('sparkles', 16)), 'Super réaction') : null,
+      canPublish ? tip(h('button', { onclick: () => publishAnnouncement(m) }, icon('megaphone', 16)), 'Publier vers les serveurs qui suivent ce salon') : null,
       tip(h('button', { onclick: () => startReply(m) }, icon('reply', 16)), 'Répondre'),
       canPin ? tip(h('button', { onclick: () => setPinned(m, !m.pinned) }, icon('pin', 16)), m.pinned ? 'Désépingler' : 'Épingler') : null,
-      mine ? tip(h('button', { onclick: () => startEdit(m, el) }, icon('edit', 16)), 'Modifier') : null,
+      mine && !xp ? tip(h('button', { onclick: () => startEdit(m, el) }, icon('edit', 16)), 'Modifier') : null,
       mine || modo ? tip(h('button', { class: 'danger', onclick: e => e.shiftKey ? deleteMessage(m) : confirmDelete(m) }, icon('trash', 16)), 'Supprimer (Maj+clic : sans confirmation)') : null));
   }
   return el;
@@ -664,11 +703,12 @@ function startEdit(m, el) {
   const content = el.querySelector('.msg-content');
   const body = el.querySelector('.msg-body');
   const ta = h('textarea', { class: 'edit-box', rows: 1 });
-  ta.value = m.content || '';
+  ta.value = emojiPlain(m.content);
+  const sidOf = m.channel_id ? channelById(m.channel_id)?.server_id : null;
   const hint = h('div', { class: 'edit-hint' }, 'Échap pour ', h('a', { href: '#', onclick: e => { e.preventDefault(); refreshMessages(); } }, 'annuler'), ' • Entrée pour ', h('a', { href: '#', onclick: e => { e.preventDefault(); save(); } }, 'enregistrer'));
   const save = () => {
-    const v = ta.value.trim();
-    if (!v && !(m.attachments || []).length) return confirmDelete(m);
+    const v = convertShortcodes(ta.value.trim(), sidOf);
+    if (!v && !(m.attachments || []).length && !m.sticker) return confirmDelete(m);
     if (v !== m.content) editMessage(m, v);
     else refreshMessages();
   };
@@ -722,7 +762,13 @@ function buildComposer(key, placeholder) {
     S.pendingFiles = [];
     S.replyTo = null;
     renderComposerExtras();
-    sendMessage(key, text, files, reply);
+    sendMessage(key, convertShortcodes(text, currentServerId()), files, reply);
+  };
+  const sendSticker = st => {
+    const reply = S.replyTo ? S.replyTo.id : null;
+    S.replyTo = null;
+    renderComposerExtras();
+    sendMessage(key, '', [], reply, { sticker: st });
   };
 
   ta.addEventListener('keydown', e => {
@@ -741,12 +787,13 @@ function buildComposer(key, placeholder) {
     if (files.length) { e.preventDefault(); addFiles(files); }
   });
 
-  const emojiBtn = tip(h('button', { class: 'icon-btn', onclick: e => openEmojiPicker(e.currentTarget, emo => insertAtCursor(ta, emo)) }, icon('smile', 22)), 'Émojis');
+  const emojiBtn = tip(h('button', { class: 'icon-btn', onclick: e => openEmojiPicker(e.currentTarget, emo => insertAtCursor(ta, emojiPlain(emo))) }, icon('smile', 22)), 'Émojis');
+  const stickerBtn = tip(h('button', { class: 'icon-btn', onclick: e => openStickerPicker(e.currentTarget, sendSticker) }, icon('sticker', 22)), 'Stickers');
   const comp = h('div', { class: 'composer', dataset: { key } },
     h('div', { class: 'composer-extras' }),
     h('div', { class: 'composer-box' },
       tip(h('button', { class: 'icon-btn attach', onclick: () => fileInput.click() }, icon('plus', 20)), 'Envoyer un fichier'),
-      ta, emojiBtn, fileInput),
+      ta, stickerBtn, emojiBtn, fileInput),
     h('div', { class: 'composer-block' }));
   setTimeout(() => refreshComposerState(), 0);
   setTimeout(() => ta.focus(), 0);
@@ -758,7 +805,8 @@ function refreshComposerState() {
   const comp = document.querySelector('.composer');
   if (!comp) return;
   const key = comp.dataset.key;
-  const c = key && key.startsWith('c:') ? channelById(key.slice(2)) : null;
+  const post = key && key.startsWith('p:') ? postById(key.slice(2)) : null;
+  const c = key && key.startsWith('c:') ? channelById(key.slice(2)) : post ? channelById(post.channel_id) : null;
   const sid = c ? c.server_id : null;
   const block = comp.querySelector('.composer-block');
   const boxEl = comp.querySelector('.composer-box');
@@ -767,6 +815,8 @@ function refreshComposerState() {
     const to = timedOutUntil(sid);
     if (to) msg = `Tu es exclu temporairement de ce serveur jusqu’à ${to.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}${to.toDateString() !== new Date().toDateString() ? ' le ' + to.toLocaleDateString('fr-FR') : ''}.`;
     else if (!can(sid, P.SEND)) msg = "Tu n'as pas la permission d'envoyer des messages dans ce salon.";
+    else if (c.kind === 'announcement' && !can(sid, P.ANNOUNCE)) msg = 'Seuls les membres qui ont « Publier des annonces » écrivent ici. Tu peux suivre ce salon depuis un de tes serveurs.';
+    else if (post && post.locked && !can(sid, P.MANAGE_MESSAGES)) msg = 'Cette publication est verrouillée : on ne peut plus y répondre.';
     comp.querySelector('.attach').style.display = can(sid, P.ATTACH) ? '' : 'none';
     clearTimeout(refreshComposerState._t);
     if (to) refreshComposerState._t = setTimeout(refreshComposerState, Math.min(to - new Date() + 500, 2 ** 31 - 1));
@@ -926,7 +976,7 @@ function renderMembers() {
   const v = S.view;
   const c = v.kind === 'server' ? channelById(v.channelId) : null;
   const searching = S.search && S.search.key === currentKey();
-  const show = (v.kind === 'server' && (S.showMembers || searching) && (!c || c.kind === 'text')) || (v.kind === 'dm' && searching);
+  const show = (v.kind === 'server' && (S.showMembers || searching) && (!c || c.kind !== 'voice')) || (v.kind === 'dm' && searching);
   el.classList.toggle('hidden', !show);
   if (!show) { el.replaceChildren(); return; }
   if (v.kind === 'dm') return renderSearchResults(el, null);
@@ -938,9 +988,9 @@ function renderMembers() {
   const row = id => h('div', { class: 'member' + (statusOf(id) === 'offline' ? ' offline' : ''), onclick: e => openProfileCard(id, e.currentTarget) },
     avatarEl(id, 32, { status: true, sid }),
     h('div', { class: 'member-text' },
-      h('span', { class: 'ellipsis', style: { color: roleColor(sid, id) || '' } }, displayName(id, sid),
+      applyNameStyle(h('span', { class: 'ellipsis' }, displayName(id, sid),
         s && s.owner_id === id ? tip(h('span', { class: 'crown' }, icon('crown', 14)), 'Propriétaire du serveur') : null,
-        timedOutUntil(sid, id) ? tip(h('span', { class: 'to-ico' }, icon('clock', 13)), 'Exclu temporairement') : null),
+        timedOutUntil(sid, id) ? tip(h('span', { class: 'to-ico' }, icon('clock', 13)), 'Exclu temporairement') : null), profile(id).name_style, roleColor(sid, id) || ''),
       launcherActivityEl(id) || (profile(id).status_text ? h('small', { class: 'ellipsis' }, profile(id).status_text) : null)));
   // Les membres en ligne sont regroupés sous leur rôle le plus haut « affiché séparément »
   const hoisted = rolesOf(sid).filter(r => r.hoist);

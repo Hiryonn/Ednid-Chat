@@ -8,6 +8,7 @@ const P = {
   ADMIN: 1, MANAGE_SERVER: 2, MANAGE_ROLES: 4, MANAGE_CHANNELS: 8,
   KICK: 16, BAN: 32, TIMEOUT: 64, MANAGE_MESSAGES: 128, CREATE_INVITE: 256,
   SEND: 512, ATTACH: 1024, REACT: 2048, CONNECT: 4096, MENTION_EVERYONE: 16384, NICKNAME: 32768,
+  ANNOUNCE: 65536, MANAGE_EXPRESSIONS: 131072,
 };
 const PERM_LIST = [
   ['ADMIN', 'Administrateur', 'Toutes les permissions, accès à tous les salons privés. À donner avec prudence.'],
@@ -25,6 +26,8 @@ const PERM_LIST = [
   ['CONNECT', 'Se connecter au vocal', 'Rejoindre les salons vocaux.'],
   ['MENTION_EVERYONE', 'Mentionner @everyone', 'Notifier tout le serveur avec @everyone.'],
   ['NICKNAME', 'Changer de pseudo', 'Choisir un pseudo et un avatar propres à ce serveur.'],
+  ['ANNOUNCE', 'Publier des annonces', 'Écrire dans les salons d’annonces et publier les annonces vers les serveurs qui les suivent.'],
+  ['MANAGE_EXPRESSIONS', 'Gérer les émojis et stickers', 'Ajouter, renommer et supprimer les émojis et stickers du serveur.'],
 ];
 const ALL_PERMS = Object.values(P).reduce((a, b) => a | b, 0);
 const ROLE_COLORS = ['#7c5cff', '#3ba55d', '#ed4245', '#faa61a', '#eb459e', '#00a8fc', '#1abc9c', '#e67e22', '#9b59b6', '#95a5a6'];
@@ -91,7 +94,7 @@ function serverAvatar(sid, uid) {
 function serverLayout(sid) {
   const cats = (S.categories.get(sid) || []).slice().sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at));
   const chans = (S.channels.get(sid) || []).filter(canViewChannel)
-    .slice().sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'text' ? -1 : 1) || a.position - b.position || a.created_at.localeCompare(b.created_at));
+    .slice().sort((a, b) => (KIND_RANK[a.kind] || 0) - (KIND_RANK[b.kind] || 0) || a.position - b.position || a.created_at.localeCompare(b.created_at));
   const catIds = new Set(cats.map(c => c.id));
   return {
     loose: chans.filter(c => !c.category_id || !catIds.has(c.category_id)),
@@ -155,9 +158,9 @@ async function applyDrop(item, target) {
       if (!t) return;
       destCat = t.category_id || null;
       beforeId = t.id;
-      if (t.kind !== moving.kind) beforeId = null;
+      if ((KIND_RANK[t.kind] || 0) !== (KIND_RANK[moving.kind] || 0)) beforeId = null;
     }
-    const group = chans.filter(c => (c.category_id || null) === destCat && c.kind === moving.kind && c.id !== moving.id)
+    const group = chans.filter(c => (c.category_id || null) === destCat && (KIND_RANK[c.kind] || 0) === (KIND_RANK[moving.kind] || 0) && c.id !== moving.id)
       .sort((a, b) => a.position - b.position);
     const idx = beforeId ? group.findIndex(c => c.id === beforeId) : group.length;
     group.splice(idx < 0 ? group.length : idx, 0, moving);
@@ -240,19 +243,25 @@ function openChannelEditor(sid, c, presetKind = 'text', presetCat = null) {
   const pickerWrap = h('div', { class: 'stack' + (isPrivate.checked ? '' : ' hidden') }, h('label', null, 'Rôles qui peuvent voir ce salon'), picker.el);
   isPrivate.addEventListener('change', () => pickerWrap.classList.toggle('hidden', !isPrivate.checked));
   const err = formError();
+  const tagsEd = forumTagsEditor(c ? c.forum_tags : []);
+  const tagsWrap = h('div', { class: 'stack' + (kind === 'forum' ? '' : ' hidden') }, h('label', null, 'Étiquettes des publications'),
+    h('p', { class: 'muted small' }, 'Les membres les choisissent en publiant, et tout le monde peut filtrer le forum avec.'), tagsEd.el);
+  const syncKind = () => { topicWrap.classList.toggle('hidden', kind === 'voice'); tagsWrap.classList.toggle('hidden', kind !== 'forum'); };
   const kindOpts = editing ? null : (() => {
     const opt = (id, label, desc, ic) => {
       const el = h('label', { class: 'kind-opt' + (kind === id ? ' active' : '') }, icon(ic, 22), h('div', null, h('strong', null, label), h('small', null, desc)), h('input', { type: 'radio', name: 'kind', checked: kind === id }));
-      el.addEventListener('click', () => { kind = id; for (const o of el.parentNode.children) o.classList.toggle('active', o === el); topicWrap.classList.toggle('hidden', kind !== 'text'); });
+      el.addEventListener('click', () => { kind = id; for (const o of el.parentNode.children) o.classList.toggle('active', o === el); syncKind(); });
       return el;
     };
-    return h('div', { class: 'kind-opts' }, opt('text', 'Textuel', 'Messages, images, fichiers', 'hash'), opt('voice', 'Vocal', 'Voix, vidéo et partage d’écran', 'volume'));
+    return h('div', { class: 'kind-opts' }, opt('text', 'Textuel', 'Messages, images, fichiers', 'hash'), opt('voice', 'Vocal', 'Voix, vidéo et partage d’écran', 'volume'),
+      opt('forum', 'Forum', 'Des publications avec un titre, chacune avec ses réponses', 'forum'),
+      opt('announcement', 'Annonces', 'Seuls les annonceurs écrivent ; d’autres serveurs peuvent le suivre', 'megaphone'));
   })();
-  const topicWrap = h('div', { class: 'stack' + (kind === 'text' ? '' : ' hidden') }, h('label', null, 'Sujet du salon'), topic);
+  const topicWrap = h('div', { class: 'stack' + (kind !== 'voice' ? '' : ' hidden') }, h('label', null, kind === 'forum' ? 'Consignes du forum' : 'Sujet du salon'), topic);
   const body = h('div', { class: 'stack' },
     kindOpts,
     h('label', null, 'Nom du salon'), name,
-    topicWrap,
+    topicWrap, tagsWrap,
     h('label', null, 'Catégorie'), cat,
     h('label', { class: 'toggle-row' }, h('div', null, h('strong', null, icon('lock', 14), ' Salon privé'), h('small', null, 'Seuls les rôles choisis (et les administrateurs) le voient.')), isPrivate),
     pickerWrap, err);
@@ -272,24 +281,25 @@ function openChannelEditor(sid, c, presetKind = 'text', presetCat = null) {
     actions: [{ label: 'Annuler', kind: 'ghost' }, { label: editing ? 'Enregistrer' : 'Créer le salon', submit: true, onClick: async () => {
       let v = name.value.trim();
       if (!v) { err.textContent = 'Donne un nom au salon.'; return false; }
-      if (kind === 'text') v = v.toLowerCase().replace(/\s+/g, '-');
+      if (kind !== 'voice') v = v.toLowerCase().replace(/\s+/g, '-');
       if (isPrivate.checked && !picker.value.length && rolesOf(sid).length) { err.textContent = 'Choisis au moins un rôle, ou désactive « Salon privé ».'; return false; }
       const row = {
         name: v,
-        topic: kind === 'text' ? topic.value.trim() : '',
+        topic: kind !== 'voice' ? topic.value.trim() : '',
         category_id: cat.value || null,
         allowed_roles: isPrivate.checked && picker.value.length ? picker.value : null,
       };
+      if (kind === 'forum') row.forum_tags = tagsEd.value;
       let error;
       let id = c ? c.id : uuid();
       if (editing) ({ error } = await sb.from('channels').update(row).eq('id', c.id));
       else {
-        const position = (S.channels.get(sid) || []).filter(x => x.kind === kind && (x.category_id || null) === row.category_id).length;
+        const position = (S.channels.get(sid) || []).filter(x => (KIND_RANK[x.kind] || 0) === (KIND_RANK[kind] || 0) && (x.category_id || null) === row.category_id).length;
         ({ error } = await sb.from('channels').insert({ id, server_id: sid, kind, position, ...row }));
       }
       if (error) { err.textContent = friendlyError(error); return false; }
       await loadServers();
-      if (!editing && kind === 'text') go({ kind: 'server', serverId: sid, channelId: id });
+      if (!editing && kind !== 'voice') go({ kind: 'server', serverId: sid, channelId: id });
       else renderMain();
     } }],
   });
@@ -311,6 +321,21 @@ async function moderate(action, sid, uid) {
         if (error) { toast(friendlyError(error), 'error'); return false; }
         toast(`${name} a été banni.`, 'info');
         loadMembers(sid);
+      } }],
+    });
+  } else if (action === 'purge') {
+    let hours = 24;
+    const opts = h('div', { class: 'stack' }, [[1, 'La dernière heure'], [24, 'Les dernières 24 heures'], [168, 'Les 7 derniers jours']].map(([v, label]) => h('label', { class: 'check' },
+      h('input', { type: 'radio', name: 'purge', checked: v === hours, onchange: () => { hours = v; } }), label)));
+    openModal({
+      title: `Supprimer les messages de ${name}`, cls: 'small', subtitle: 'Dans tous les salons du serveur. Pratique contre le spam. Impossible d’annuler.',
+      body: opts,
+      actions: [{ label: 'Annuler', kind: 'ghost' }, { label: 'Supprimer', kind: 'red', submit: true, onClick: async () => {
+        const { data, error } = await sb.rpc('purge_member_messages', { sid, uid, hours });
+        if (error) { toast(friendlyError(error), 'error'); return false; }
+        toast(`${data || 0} message${data > 1 ? 's' : ''} supprimé${data > 1 ? 's' : ''}.`, 'info');
+        for (const k of S.messages.keys()) if (!k.startsWith('t:')) S.messages.get(k).loaded = false;
+        reloadCurrentMessages();
       } }],
     });
   } else if (action === 'timeout') {
@@ -356,7 +381,7 @@ function openRoleMenu(sid, uid, anchor) {
 /* ------------------------------ Paramètres du serveur ----------------- */
 function openServerSettings(s, startTab) {
   const sid = s.id;
-  let tab = startTab || (can(sid, P.MANAGE_SERVER) ? 'overview' : can(sid, P.MANAGE_ROLES) ? 'roles' : 'members');
+  let tab = startTab || (can(sid, P.MANAGE_SERVER) ? 'overview' : can(sid, P.MANAGE_ROLES) ? 'roles' : isModerator(sid) ? 'moderation' : 'members');
   let selectedRole = null;
   const nav = h('div', { class: 'set-nav' });
   const pane = h('div', { class: 'set-pane' });
@@ -367,6 +392,10 @@ function openServerSettings(s, startTab) {
     ['members', 'Membres', true],
     ['invites', 'Invitations', can(sid, P.CREATE_INVITE) || can(sid, P.MANAGE_SERVER)],
     ['bans', 'Bannissements', can(sid, P.BAN)],
+    ['emojis', 'Émojis', can(sid, P.MANAGE_EXPRESSIONS)],
+    ['stickers', 'Stickers', can(sid, P.MANAGE_EXPRESSIONS)],
+    ['moderation', 'Modération', isModerator(sid)],
+    ['modlog', 'Journal de modération', isModerator(sid)],
   ];
 
   const draw = () => {
@@ -377,7 +406,13 @@ function openServerSettings(s, startTab) {
       isOwner(sid) ? [h('div', { class: 'menu-sep' }), h('button', { type: 'button', class: 'set-item danger', onclick: async () => {
         if (await confirmModal(`Supprimer « ${srv.name} »`, 'Tous les salons et messages seront définitivement supprimés.', 'Supprimer', true)) { modalStack[modalStack.length - 1]?.(); deleteServer(srv); }
       } }, 'Supprimer le serveur')] : null);
-    ({ overview: drawOverview, roles: drawRoles, members: drawMembers, invites: drawInvites, bans: drawBans })[tab](srv);
+    ({
+      overview: drawOverview, roles: drawRoles, members: drawMembers, invites: drawInvites, bans: drawBans,
+      emojis: () => drawExpressionsTab(pane, sid, 'emojis'),
+      stickers: () => drawExpressionsTab(pane, sid, 'stickers'),
+      moderation: () => drawModerationTab(pane, sid),
+      modlog: () => drawAuditTab(pane, sid, () => tab === 'modlog'),
+    })[tab](srv);
   };
 
   const drawOverview = srv => {
@@ -386,17 +421,23 @@ function openServerSettings(s, startTab) {
     const name = h('input', { class: 'input', value: srv.name, maxlength: 60 });
     const desc = h('textarea', { class: 'input', rows: 3, maxlength: 300, placeholder: 'Présente ton serveur en quelques mots' });
     desc.value = srv.description || '';
+    let bColor = srv.banner_color || '';
+    const bColorIn = h('input', { type: 'color', value: bColor || '#5b3df5', oninput: e => { bColor = e.target.value; } });
+    const bColorClear = h('button', { class: 'link-btn small', type: 'button', onclick: () => { bColor = ''; toast('Couleur retirée (pense à enregistrer).', 'info'); } }, 'Sans couleur');
     const err = formError();
     const ok = h('div', { class: 'form-info' });
     pane.replaceChildren(h('h2', null, 'Vue d’ensemble'),
       h('div', { class: 'overview-grid' }, h('div', { class: 'stack' }, h('label', null, 'Icône'), icon_.el),
         h('div', { class: 'stack grow' }, h('label', null, 'Nom du serveur'), name, h('label', null, 'Description'), desc)),
-      h('label', null, 'Bannière (en haut de la liste des salons)'), banner.el,
+      h('label', null, 'Bannière (en haut de la liste des salons et dans les invitations)'), banner.el,
+      h('p', { class: 'muted small' }, 'GIF animé accepté : choisis « Garder l’original (animé) » au recadrage.'),
+      h('div', { class: 'row' }, h('label', null, 'Couleur de bannière (sans image)'), bColorIn, bColorClear),
       err, ok,
       h('div', null, h('button', { class: 'btn', type: 'button', onclick: async () => {
         err.textContent = ''; ok.textContent = '';
         try {
           const patch = { name: name.value.trim() || srv.name, description: desc.value.trim() };
+          if (S.v13) patch.banner_color = bColor || null;
           if (icon_.file) patch.icon_url = (await uploadFile(icon_.file)).url;
           if (banner.file) patch.banner_url = (await uploadFile(banner.file)).url;
           if (banner.removed) patch.banner_url = null;
@@ -619,15 +660,17 @@ function openServerSettings(s, startTab) {
         } }, 'Révoquer le bannissement')))) : h('p', { class: 'muted' }, 'Personne n’est banni de ce serveur.'));
   };
 
-  const onMembers = e => { if (e.detail === sid && ['members', 'roles'].includes(tab)) draw(); };
+  const onMembers = e => { if (e.detail === sid && ['members', 'roles', 'moderation'].includes(tab)) draw(); };
+  const onExpr = () => { if (['emojis', 'stickers'].includes(tab)) draw(); };
   const onInvites = () => { if (tab === 'invites') drawInvites(serverById(sid)); };
   window.addEventListener('members-loaded', onMembers);
   window.addEventListener('invites-changed', onInvites);
+  window.addEventListener('expressions-changed', onExpr);
   loadMembers(sid);
   draw();
   openModal({
     cls: 'settings', body: h('div', { class: 'settings-wrap' }, nav, pane),
-    onClose: () => { window.removeEventListener('members-loaded', onMembers); window.removeEventListener('invites-changed', onInvites); },
+    onClose: () => { window.removeEventListener('members-loaded', onMembers); window.removeEventListener('invites-changed', onInvites); window.removeEventListener('expressions-changed', onExpr); },
   });
 }
 
@@ -667,7 +710,7 @@ async function openPinned(anchor) {
   if (!key) return;
   const [kind, id] = key.split(':');
   let q = sb.from('messages').select('*').eq('pinned', true).order('pinned_at', { ascending: false }).limit(50);
-  q = kind === 'c' ? q.eq('channel_id', id) : q.eq('thread_id', id);
+  q = kind === 'c' ? (S.v13 ? q.eq('channel_id', id).is('post_id', null) : q.eq('channel_id', id)) : kind === 'p' ? q.eq('post_id', id) : q.eq('thread_id', id);
   const { data, error } = await q;
   if (error) return toast(friendlyError(error), 'error');
   await ensureProfiles((data || []).map(m => m.author_id));
@@ -692,7 +735,7 @@ async function runSearch(query) {
   if (!key || !query.trim()) { S.search = null; renderMembers(); return; }
   const [kind, id] = key.split(':');
   let q = sb.from('messages').select('*').ilike('content', `%${query.trim().replace(/[\\%_]/g, '\\$&')}%`).order('created_at', { ascending: false }).limit(50);
-  q = kind === 'c' ? q.eq('channel_id', id) : q.eq('thread_id', id);
+  q = kind === 'c' ? (S.v13 ? q.eq('channel_id', id).is('post_id', null) : q.eq('channel_id', id)) : kind === 'p' ? q.eq('post_id', id) : q.eq('thread_id', id);
   S.search = { key, query, results: null };
   renderMembers();
   const { data, error } = await q;

@@ -251,9 +251,19 @@ function openAddServer() {
     close();
     const code = h('input', { class: 'input', placeholder: 'ex. a1b2c3d4', maxlength: 64 });
     const err = formError();
+    const preview = h('div');
+    let asked = '';
+    code.addEventListener('input', debounce(async () => {
+      const v = code.value.trim().replace(/^.*\//, '');
+      asked = v;
+      if (v.length < 6) { preview.replaceChildren(); return; }
+      const { data } = await sb.rpc('invite_preview', { code: v });
+      if (asked !== v) return;
+      preview.replaceChildren(data ? invitePreviewCard(data) : h('p', { class: 'muted small' }, 'Aucun serveur ne correspond à ce code (ou l’invitation a expiré).'));
+    }, 400));
     openModal({
       title: 'Rejoindre un serveur', subtitle: "Entre le code d'invitation que ton ami t'a donné.", cls: 'small',
-      body: h('div', { class: 'stack' }, h('label', null, "Code d'invitation"), code, err),
+      body: h('div', { class: 'stack' }, h('label', null, "Code d'invitation"), code, preview, err),
       actions: [{ label: 'Retour', kind: 'ghost', onClick: () => { openAddServer(); } }, { label: 'Rejoindre', submit: true, onClick: async () => {
         if (!code.value.trim()) { err.textContent = 'Entre un code.'; return false; }
         try { await joinServer(code.value); } catch (ex) { err.textContent = friendlyError(ex); return false; }
@@ -266,10 +276,13 @@ function openAddServer() {
 function openServerMenu(s, anchor) {
   const sid = s.id;
   const owner = isOwner(sid);
-  const anyAdmin = can(sid, P.MANAGE_SERVER) || can(sid, P.MANAGE_ROLES) || can(sid, P.KICK) || can(sid, P.BAN) || can(sid, P.TIMEOUT) || can(sid, P.CREATE_INVITE);
+  const anyAdmin = can(sid, P.MANAGE_SERVER) || can(sid, P.MANAGE_ROLES) || can(sid, P.KICK) || can(sid, P.BAN) || can(sid, P.TIMEOUT) || can(sid, P.CREATE_INVITE) || can(sid, P.MANAGE_EXPRESSIONS) || isModerator(sid);
   openPopover(anchor, menu([
     can(sid, P.CREATE_INVITE) && { label: 'Inviter des amis', icon: 'users', onClick: () => openInvite(s) },
     { label: anyAdmin ? 'Paramètres du serveur' : 'Membres du serveur', icon: 'settings', onClick: () => openServerSettings(s) },
+    isModerator(sid) && { label: 'Modération', icon: 'shield', onClick: () => openServerSettings(s, 'moderation') },
+    isModerator(sid) && { label: 'Journal de modération', icon: 'history', onClick: () => openServerSettings(s, 'modlog') },
+    can(sid, P.MANAGE_EXPRESSIONS) && { label: 'Émojis et stickers', icon: 'smile', onClick: () => openServerSettings(s, 'emojis') },
     can(sid, P.MANAGE_CHANNELS) && { label: 'Créer un salon', icon: 'plus', onClick: () => openChannelEditor(sid, null, 'text') },
     can(sid, P.MANAGE_CHANNELS) && { label: 'Créer une catégorie', icon: 'plus', onClick: () => openCreateCategory(sid) },
     '-',
@@ -284,12 +297,25 @@ function openServerMenu(s, anchor) {
   ]), { side: 'bottom' });
 }
 
+/* Carte d'aperçu d'un serveur (bannière, icône, nom, description, membres) */
+function invitePreviewCard(d) {
+  const banner = h('div', { class: 'ip-banner' });
+  if (d.banner_url) banner.style.backgroundImage = `url("${d.banner_url}")`;
+  else banner.style.background = d.banner_color || 'linear-gradient(135deg, #5b3df5, #9a80ff)';
+  return h('div', { class: 'invite-preview' }, banner,
+    h('div', { class: 'ip-body' }, serverIconEl({ name: d.name, icon_url: d.icon_url }, 56),
+      h('div', { style: { minWidth: 0 } }, h('strong', { class: 'ellipsis', style: { display: 'block' } }, d.name),
+        h('small', { class: 'muted' }, `${d.members} membre${d.members > 1 ? 's' : ''}`, d.member ? ' · tu en fais déjà partie' : ''))),
+    d.description ? h('p', { class: 'ip-desc' }, d.description) : null);
+}
+
 function openInvite(s) {
   const sid = s.id;
   const codeEl = h('input', { class: 'input code', value: s.invite_code, readonly: true });
   const copy = h('button', { class: 'btn', type: 'button', onclick: () => { navigator.clipboard.writeText(codeEl.value); copy.textContent = 'Copié !'; setTimeout(() => { copy.textContent = 'Copier'; }, 1500); } }, 'Copier');
   const body = h('div', { class: 'stack' },
-    h('p', { class: 'muted' }, 'Envoie ce code à tes amis. Dans Midcord, ils cliquent sur « + » puis « Rejoindre un serveur ».'),
+    invitePreviewCard({ ...s, members: (S.members.get(sid) || []).length || 1 }),
+    h('p', { class: 'muted' }, 'Envoie ce code à tes amis. Dans Midcord, ils cliquent sur « + » puis « Rejoindre un serveur » : ils verront cet aperçu avant de rejoindre.'),
     h('div', { class: 'copy-row' }, codeEl, copy),
     h('div', { class: 'row' },
       h('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
@@ -336,6 +362,7 @@ function openProfileCard(userId, anchor) {
     if (sid) actions.append(h('button', { class: 'btn small ghost', onclick: () => { popoverClose?.(); openServerProfile(sid); } }, 'Profil de serveur'));
   }
   const mod = [];
+  if (sid && isModerator(sid)) mod.push(tip(h('button', { class: 'icon-btn', onclick: () => { popoverClose?.(); openModView(sid, userId); } }, icon('shield', 17)), 'Vue modération'));
   if (sid && info && outranks(sid, userId)) {
     if (can(sid, P.TIMEOUT)) mod.push(tip(h('button', { class: 'icon-btn', onclick: () => { popoverClose?.(); moderate('timeout', sid, userId); } }, icon('clock', 17)), timedOutUntil(sid, userId) ? 'Modifier l’exclusion' : 'Exclure temporairement'));
     if (can(sid, P.KICK)) mod.push(tip(h('button', { class: 'icon-btn', onclick: () => { popoverClose?.(); moderate('kick', sid, userId); } }, icon('logout', 17)), 'Expulser'));
@@ -344,11 +371,11 @@ function openProfileCard(userId, anchor) {
   const roles = sid && info ? memberRolesSorted(sid, userId) : [];
   const nick = sid ? info?.nickname : null;
   const to = sid ? timedOutUntil(sid, userId) : null;
-  const card = h('div', { class: 'profile-card' },
+  const card = applyProfileTheme(h('div', { class: 'profile-card' },
     h('div', { class: 'pc-banner', style: bannerStyle(p, userId) }),
     h('div', { class: 'pc-avatar' }, avatarEl(userId, 80, { status: true, sid })),
     h('div', { class: 'pc-body' },
-      h('h3', null, nick || nameOf(userId)),
+      applyNameStyle(h('h3', null, nick || nameOf(userId)), p.name_style),
       h('div', { class: 'muted' }, '@' + p.username, p.pronouns ? h('span', null, ' · ' + p.pronouns) : null),
       nick ? h('div', { class: 'muted small' }, 'Nom habituel : ' + nameOf(userId)) : null,
       p.status_text ? h('p', { class: 'pc-status' }, p.status_text) : null,
@@ -363,7 +390,7 @@ function openProfileCard(userId, anchor) {
           can(sid, P.MANAGE_ROLES) ? tip(h('button', { class: 'role-chip add', onclick: e => openRoleMenu(sid, userId, e.currentTarget) }, icon('plus', 12)), 'Gérer les rôles') : null)] : null,
       h('div', { class: 'pc-sep' }),
       h('small', { class: 'muted' }, STATUS_LABEL[statusOf(userId)]),
-      h('div', { class: 'row pc-foot' }, actions, mod.length ? h('div', { class: 'pc-mod' }, mod) : null)));
+      h('div', { class: 'row pc-foot' }, actions, mod.length ? h('div', { class: 'pc-mod' }, mod) : null))), p);
   openPopover(anchor, card, { side: anchor && anchor.closest('#members') ? 'left' : 'right' });
   if (anchor && anchor.closest('#members')) {
     const pop = card.closest('.popover');
@@ -395,10 +422,7 @@ function openVolumeMenu(userId, x, y) {
   openPopover(null, h('div', { class: 'menu vol-menu' }, h('strong', null, `Volume de ${nameOf(userId)}`), range, val), { x, y });
 }
 
-function openEmojiPicker(anchor, onPick) {
-  // Maj+clic pour en choisir plusieurs d'affilée
-  openPopover(anchor, h('div', { class: 'emoji-grid' }, EMOJIS.map(e => h('button', { type: 'button', onclick: ev => { onPick(e); if (!ev.shiftKey) popoverClose?.(); } }, e))), { side: 'top' });
-}
+/* openEmojiPicker : voir expressions.js (émojis de serveur + super réactions) */
 
 function openLightbox(a) {
   openModal({
@@ -496,20 +520,22 @@ function openSettings(startTab = 'profile') {
     const err = formError();
     const ok = h('div', { class: 'form-info' });
     const preview = h('div', { class: 'profile-preview' });
+    const nitro = nitroProfileEditor(S.me, () => drawPreview());
     const drawPreview = () => {
       count.textContent = `${bio.value.length}/190`;
       const fake = { ...S.me, display_name: dname.value || S.me.username, pronouns: pronouns.value, status_text: status.value, bio: bio.value, banner_color: color,
-        banner_url: banner.removed ? null : (banner.file ? URL.createObjectURL(banner.file) : S.me.banner_url) };
+        banner_url: banner.removed ? null : (banner.file ? URL.createObjectURL(banner.file) : S.me.banner_url), ...nitro.value() };
       const avatarUrl = pic.file ? URL.createObjectURL(pic.file) : S.me.avatar_url;
       const av = h('div', { class: 'avatar', style: { width: '80px', height: '80px', background: avatarUrl ? '' : colorFor(S.me.id) } },
         avatarUrl ? h('img', { src: avatarUrl }) : h('span', { style: { fontSize: '32px' } }, initials(fake.display_name)));
-      preview.replaceChildren(h('div', { class: 'profile-card' },
+      applyDecoration(av, fake.avatar_decoration, 80);
+      preview.replaceChildren(applyProfileTheme(h('div', { class: 'profile-card' },
         h('div', { class: 'pc-banner', style: bannerStyle(fake, S.me.id) }),
         h('div', { class: 'pc-avatar' }, av),
         h('div', { class: 'pc-body' },
-          h('h3', null, fake.display_name), h('div', { class: 'muted' }, '@' + S.me.username, fake.pronouns ? ' · ' + fake.pronouns : ''),
+          applyNameStyle(h('h3', null, fake.display_name), fake.name_style), h('div', { class: 'muted' }, '@' + S.me.username, fake.pronouns ? ' · ' + fake.pronouns : ''),
           fake.status_text ? h('p', { class: 'pc-status' }, fake.status_text) : null,
-          fake.bio ? [h('div', { class: 'pc-sep' }), h('div', { class: 'pc-label' }, 'À propos de moi'), h('div', { class: 'pc-bio', html: renderMarkdown(fake.bio) })] : null)));
+          fake.bio ? [h('div', { class: 'pc-sep' }), h('div', { class: 'pc-label' }, 'À propos de moi'), h('div', { class: 'pc-bio', html: renderMarkdown(fake.bio) })] : null)), fake));
     };
     for (const el of [dname, pronouns, status, bio]) el.addEventListener('input', drawPreview);
     colorIn.addEventListener('input', () => { color = colorIn.value; drawPreview(); });
@@ -527,6 +553,7 @@ function openSettings(startTab = 'profile') {
           h('label', null, 'Pronoms'), pronouns,
           h('label', null, 'Statut personnalisé'), status,
           h('div', { class: 'row' }, h('label', { class: 'grow' }, 'À propos de moi'), count), bio,
+          nitro.el,
           err, ok,
           h('div', null, h('button', { class: 'btn', type: 'button', onclick: async () => {
             err.textContent = ''; ok.textContent = '';
@@ -537,6 +564,7 @@ function openSettings(startTab = 'profile') {
                 status_text: status.value.trim(),
                 bio: bio.value.trim(),
                 banner_color: color,
+                ...(S.v13 ? nitro.value() : {}),
               };
               if (pic.file) patch.avatar_url = (await uploadFile(pic.file)).url;
               if (banner.file) patch.banner_url = (await uploadFile(banner.file)).url;

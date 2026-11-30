@@ -225,8 +225,11 @@ async function startApp(session) {
   if (!me) throw new Error('Profil introuvable.');
   S.me = me;
   S.profiles.set(me.id, me);
+  // Base mise à jour en 1.3 (forums, émojis…) ? Sinon on reste compatible avec l'ancienne.
+  S.v13 = !(await sb.from('posts').select('id').limit(1)).error;
 
   renderShell();
+  if (!S.v13) setTimeout(() => toast('Forums, annonces, émojis et super réactions arrivent dès que le fichier supabase/schema.sql est relancé dans Supabase.', 'info', 9000), 1500);
   await Promise.all([loadServers(), loadFriends(), loadThreads()]);
   subscribeDb();
   startPresence();
@@ -295,12 +298,14 @@ async function loadServers() {
     }
     const order = new Map(ids.map((id, i) => [id, i]));
     S.servers = (servers || []).sort((a, b) => order.get(a.id) - order.get(b.id));
+    await loadExpressions(ids).catch(() => {});
     S.channels.clear();
     for (const c of channels || []) {
       if (!S.channels.has(c.server_id)) S.channels.set(c.server_id, []);
       S.channels.get(c.server_id).push(c);
     }
   }
+  if (!ids.length) await loadExpressions([]);
   if (S.view.kind === 'server') {
     if (!S.servers.some(s => s.id === S.view.serverId)) go({ kind: 'home', tab: 'online' });
     else if (S.view.channelId && !channelById(S.view.channelId)) openServer(S.view.serverId);
@@ -379,11 +384,12 @@ function currentKey() {
   if (S.view.kind === 'dm') return 't:' + S.view.threadId;
   if (S.view.kind === 'server' && S.view.channelId) {
     const c = channelById(S.view.channelId);
-    if (c && c.kind === 'text') return 'c:' + c.id;
+    if (c && c.kind === 'forum') return S.view.postId ? 'p:' + S.view.postId : null;
+    if (c && (c.kind === 'text' || c.kind === 'announcement')) return 'c:' + c.id;
   }
   return null;
 }
-function keyOfMessage(m) { return m.channel_id ? 'c:' + m.channel_id : 't:' + m.thread_id; }
+function keyOfMessage(m) { return m.post_id ? 'p:' + m.post_id : m.channel_id ? 'c:' + m.channel_id : 't:' + m.thread_id; }
 function box(key) {
   if (!S.messages.has(key)) S.messages.set(key, { list: [], loaded: false, hasMore: true, loading: false });
   return S.messages.get(key);
@@ -392,7 +398,7 @@ function box(key) {
 async function fetchMessages(key, before) {
   const [kind, id] = key.split(':');
   let q = sb.from('messages').select('*').order('created_at', { ascending: false }).limit(50);
-  q = kind === 'c' ? q.eq('channel_id', id) : q.eq('thread_id', id);
+  q = kind === 'c' ? (S.v13 ? q.eq('channel_id', id).is('post_id', null) : q.eq('channel_id', id)) : kind === 'p' ? q.eq('post_id', id) : q.eq('thread_id', id);
   if (before) q = q.lt('created_at', before);
   const { data, error } = await q;
   if (error) throw error;
@@ -458,33 +464,42 @@ function reloadCurrentMessages() {
 async function loadReactions(ids) {
   if (!ids.length) return;
   for (const id of ids) S.reactions.delete(id);
-  const { data } = await sb.from('reactions').select('message_id, user_id, emoji').in('message_id', ids);
+  const { data } = await sb.from('reactions').select('*').in('message_id', ids);
   for (const r of data || []) addReactionLocal(r);
 }
+const reactionKey = r => (r.super ? '*' : '') + r.emoji;
 function addReactionLocal(r) {
   if (!S.reactions.has(r.message_id)) S.reactions.set(r.message_id, new Map());
   const m = S.reactions.get(r.message_id);
-  if (!m.has(r.emoji)) m.set(r.emoji, new Set());
-  m.get(r.emoji).add(r.user_id);
+  const k = reactionKey(r);
+  if (!m.has(k)) m.set(k, new Set());
+  m.get(k).add(r.user_id);
 }
 function removeReactionLocal(r) {
   const m = S.reactions.get(r.message_id);
-  if (!m || !m.has(r.emoji)) return;
-  m.get(r.emoji).delete(r.user_id);
-  if (!m.get(r.emoji).size) m.delete(r.emoji);
+  const k = reactionKey(r);
+  if (!m || !m.has(k)) return;
+  m.get(k).delete(r.user_id);
+  if (!m.get(k).size) m.delete(k);
 }
-async function toggleReaction(m, emoji) {
-  const mine = S.reactions.get(m.id)?.get(emoji)?.has(S.me.id);
-  const row = { message_id: m.id, user_id: S.me.id, emoji };
+async function toggleReaction(m, emoji, isSuper = false) {
+  if (isSuper && !S.v13) return toast('Les super réactions arrivent dès que le fichier supabase/schema.sql est relancé dans Supabase.', 'info');
+  const row = { message_id: m.id, user_id: S.me.id, emoji, super: !!isSuper };
+  const mine = S.reactions.get(m.id)?.get(reactionKey(row))?.has(S.me.id);
   if (mine) {
     removeReactionLocal(row);
     refreshMessages();
-    const { error } = await sb.from('reactions').delete().eq('message_id', m.id).eq('user_id', S.me.id).eq('emoji', emoji);
+    let dq = sb.from('reactions').delete().eq('message_id', m.id).eq('user_id', S.me.id).eq('emoji', emoji);
+    if (S.v13) dq = dq.eq('super', !!isSuper);
+    const { error } = await dq;
     if (error) { addReactionLocal(row); refreshMessages(); toast(friendlyError(error), 'error'); }
   } else {
     addReactionLocal(row);
     refreshMessages();
-    const { error } = await sb.from('reactions').insert(row);
+    if (isSuper) superBurst(m.id, emoji);
+    const ins = { ...row };
+    if (!S.v13) delete ins.super;
+    const { error } = await sb.from('reactions').insert(ins);
     if (error) { removeReactionLocal(row); refreshMessages(); toast(friendlyError(error), 'error'); }
   }
 }
@@ -515,8 +530,10 @@ async function uploadFile(file) {
   return { url: data.publicUrl, name: file.name || safe, size: file.size, type: file.type || '' };
 }
 
-async function sendMessage(key, content, files, replyTo) {
+async function sendMessage(key, content, files, replyTo, extra = {}) {
   const [kind, id] = key.split(':');
+  const post = kind === 'p' ? postById(id) : null;
+  if (kind === 'p' && !post) return toast('Publication introuvable.', 'error');
   const msg = {
     id: uuid(),
     author_id: S.me.id,
@@ -524,10 +541,12 @@ async function sendMessage(key, content, files, replyTo) {
     attachments: [],
     reply_to: replyTo || null,
     created_at: new Date().toISOString(),
-    channel_id: kind === 'c' ? id : null,
+    channel_id: kind === 'c' ? id : post ? post.channel_id : null,
     thread_id: kind === 't' ? id : null,
     pending: true,
   };
+  if (post) msg.post_id = post.id;
+  if (extra.sticker) msg.sticker = { id: extra.sticker.id, name: extra.sticker.name, url: extra.sticker.url };
   const b = box(key);
   b.list.push(msg);
   if (key === currentKey()) refreshMessages(true);
@@ -587,6 +606,9 @@ function subscribeDb() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'member_roles' }, debounce(() => { loadServers(); reloadOpenServerMembers(); }, 300))
     .on('postgres_changes', { event: '*', schema: 'public', table: 'invites' }, () => window.dispatchEvent(new Event('invites-changed')))
     .on('postgres_changes', { event: '*', schema: 'public', table: 'reactions' }, onReactionChange)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, p => onPostChange(p))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'server_emojis' }, () => reloadExpressionsSoon())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'server_stickers' }, () => reloadExpressionsSoon())
     .on('postgres_changes', { event: '*', schema: 'public', table: 'server_members' }, onMembersChange)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'dm_members' }, debounce(() => loadThreads(), 300))
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, ({ new: p }) => {
@@ -607,7 +629,10 @@ function onReactionChange(payload) {
   const key = currentKey();
   const b = key && S.messages.get(key);
   const mid = (payload.new && payload.new.message_id) || (payload.old && payload.old.message_id);
-  if (b && b.list.some(m => m.id === mid)) refreshMessages();
+  if (b && b.list.some(m => m.id === mid)) {
+    refreshMessages();
+    if (payload.eventType === 'INSERT' && payload.new.super && payload.new.user_id !== S.me.id) superBurst(mid, payload.new.emoji);
+  }
 }
 function onMembersChange(payload) {
   const row = payload.new && payload.new.server_id ? payload.new : payload.old;
@@ -667,6 +692,10 @@ function notifyIncoming(m, key) {
   if (!viewing) {
     S.unread.add(key);
     if (isDm || mention) S.mentions.add(key);
+    if (m.post_id && m.channel_id) {
+      S.unread.add('c:' + m.channel_id);
+      if (mention) S.mentions.add('c:' + m.channel_id);
+    }
   }
   if (viewing || settings.status === 'dnd') return;
   if (!isDm && !mention) return;
@@ -679,14 +708,14 @@ function notifyIncoming(m, key) {
       const s = c && serverById(c.server_id);
       if (c && s) title += ` (#${c.name}, ${s.name})`;
     }
-    const body = (m.content || '').slice(0, 180) || (m.attachments?.length ? '📎 Fichier joint' : '');
+    const body = (m.content || '').replace(/<a?:([a-zA-Z0-9_]{2,32}):[0-9a-f-]{36}>/g, ':$1:').slice(0, 180) || (m.sticker ? 'Sticker' : m.attachments?.length ? '📎 Fichier joint' : '');
     const n = new Notification(title, { body, silent: true, icon: profile(m.author_id).avatar_url || undefined });
     n.onclick = () => {
       window.ednid?.show();
       if (isDm) go({ kind: 'dm', threadId: m.thread_id });
       else {
         const c = channelById(m.channel_id);
-        if (c) go({ kind: 'server', serverId: c.server_id, channelId: c.id });
+        if (c) go({ kind: 'server', serverId: c.server_id, channelId: c.id, postId: m.post_id || undefined });
       }
     };
   }
@@ -955,7 +984,7 @@ function go(view) {
   S.pendingFiles = [];
   if (view.kind === 'server' && view.channelId) {
     const c = channelById(view.channelId);
-    if (c && c.kind === 'text') {
+    if (c && c.kind !== 'voice') {
       S.lastChannel[view.serverId] = view.channelId;
       LS.set('lastChannel', S.lastChannel);
     }
@@ -973,7 +1002,7 @@ function go(view) {
 function openServer(serverId) {
   const list = S.channels.get(serverId) || [];
   const last = S.lastChannel[serverId];
-  const ch = list.find(c => c.id === last && c.kind === 'text') || list.find(c => c.kind === 'text');
+  const ch = list.find(c => c.id === last && c.kind !== 'voice') || list.find(c => c.kind === 'text') || list.find(c => c.kind !== 'voice');
   go({ kind: 'server', serverId, channelId: ch ? ch.id : null });
   loadMembers(serverId);
 }
@@ -991,7 +1020,7 @@ function renderAllSoft() {
   renderSidebar();
   renderUserPanel();
   renderVoicePanel();
-  if (S.view.kind === 'server' && channelById(S.view.channelId)?.kind === 'voice') renderMain();
+  if (S.view.kind === 'server' && ['voice', 'forum'].includes(channelById(S.view.channelId)?.kind) && !S.view.postId) renderMain();
   else if (S.view.kind === 'dm') { renderDmCallBanner(); renderDmStage(); }
   else refreshHome();
   renderMembers();

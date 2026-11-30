@@ -16,7 +16,21 @@ Messagerie façon Discord pour la suite Ednid Factory : serveurs, salons texte e
 - **Vocal** : salons vocaux et appels privés avec sonnerie, détection de la voix, couper le micro / sourdine, volume par personne (clic droit), suppression du bruit et de l'écho.
 - **Vidéo** : caméra et **partage d'écran** (écran entier ou fenêtre, avec le son du PC), vignette agrandie et plein écran.
 - **Notifications** : messages privés, mentions et appels, badges non lus, sons, réduction dans la zone de notification à la fermeture.
+- **Forums** : salons forum où chaque publication a un titre, des étiquettes et son propre fil de réponses ; recherche, filtre par étiquette, tri, publications épinglées ou verrouillées par les modérateurs.
+- **Annonces** : salons d'annonces où seuls les membres avec « Publier des annonces » écrivent ; bouton **Suivre** pour recopier les annonces dans un salon d'un autre serveur, et bouton **Publier** sur chaque annonce.
+- **Vue modération** : depuis la carte de profil (bouclier) ou l'onglet **Modération** des paramètres du serveur : âge du compte, date d'arrivée, messages récents et nombre de messages, historique des sanctions, permissions, et actions rapides (exclure, supprimer ses messages récents, expulser, bannir). Filtres « exclus », « arrivés depuis 24 h », « comptes de moins de 7 jours ».
+- **Journal de modération** : qui a exclu, expulsé, banni, supprimé un message, changé un rôle ou un salon, ajouté un émoji… visible par les modérateurs.
+- **Bannières de serveur** : image (GIF animé accepté) ou couleur, affichée en haut des salons et dans l'aperçu d'invitation (avant de rejoindre).
+- **Façon Nitro, offert à tout le monde** :
+  - **émojis de serveur** (100 par serveur, GIF animés compris) utilisables partout : autres serveurs, messages privés, réactions ; tape `:nom:` ou choisis-les dans le sélecteur ;
+  - **stickers** (30 par serveur), envoyés en grand depuis le bouton sticker ;
+  - **super réactions** animées (bouton étincelles ou case « Super réaction » du sélecteur) ;
+  - **profils personnalisés** : thème de profil en deux couleurs, 8 décorations d'avatar animées, style du nom (couleur, dégradé, lueur, scintillement), avatar et bannière animés (GIF).
 - **Activité Ednid Factory** : ce que tes amis font dans les logiciels Ednid Factory (« Édite la carte 3 », « Écoute … », « Joue à … ») s'affiche dans la liste d'amis, les messages privés, la liste des membres et la carte de profil, avec un bouton **Rejoindre** pour les jeux qui le permettent et **Profil Ednid Factory**. Nécessite le launcher Ednid Factory et son fichier `supabase/launcher.sql` lancé dans le même projet Supabase ; sinon, rien ne change. Code : `renderer/launcher.js`.
+
+## Mettre à jour la base (version 1.3)
+
+Après une mise à jour de Midcord, relance **tout** le fichier [`supabase/schema.sql`](supabase/schema.sql) dans **SQL Editor** puis **Run** : il ne fait qu'ajouter ce qui manque (forums, annonces, journal, émojis, stickers, super réactions, profils). Tant que ce n'est pas fait, les nouveautés restent vides mais le reste marche.
 
 ## Comment ça marche
 

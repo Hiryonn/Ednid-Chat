@@ -48,6 +48,11 @@ function renderMarkdown(text, mentionNames) {
     inline.push(`<code class="md-code">${esc(code)}</code>`);
     return `\u0000I${inline.length - 1}\u0000`;
   });
+  // Émojis de serveur <:nom:id> (voir expressions.js)
+  src = src.replace(/<(a?):([a-zA-Z0-9_]{2,32}):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/g, (_, a, name, id) => {
+    inline.push(typeof customEmojiHtml === 'function' ? customEmojiHtml(a, name, id) : `:${esc(name)}:`);
+    return `\u0000I${inline.length - 1}\u0000`;
+  });
   let out = esc(src);
   out = out.replace(/(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g, url => `<a href="${url}" target="_blank" rel="noreferrer">${url}</a>`);
   out = out
@@ -72,8 +77,12 @@ function renderMarkdown(text, mentionNames) {
 
 /* Message composé uniquement d'émojis : affiché en grand */
 function isEmojiOnly(text) {
-  const t = String(text || '').trim();
-  if (!t || t.length > 24) return false;
+  const raw = String(text || '').trim();
+  const customs = (raw.match(/<a?:[a-zA-Z0-9_]{2,32}:[0-9a-f-]{36}>/g) || []).length;
+  if (customs > 27) return false;
+  const t = raw.replace(/<a?:[a-zA-Z0-9_]{2,32}:[0-9a-f-]{36}>/g, '').trim();
+  if (!t) return customs > 0;
+  if (t.length > 24) return false;
   return /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|‍|️|\s)+$/u.test(t) && /\p{Extended_Pictographic}/u.test(t);
 }
 
@@ -163,6 +172,12 @@ const ICON_PATHS = {
   pin: '<line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.8a2 2 0 0 0-1.1-1.8l-1.8-.9A2 2 0 0 1 15 10.8V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.8a2 2 0 0 1-1.1 1.7l-1.8.9A2 2 0 0 0 5 15.2Z"/>',
   search: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  megaphone: '<path d="M3 11l18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
+  forum: '<path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/>',
+  sticker: '<path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/><path d="M8 13h.01"/><path d="M16 13h.01"/><path d="M10 16s.8 1 2 1 2-1 2-1"/>',
+  sparkles: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/>',
+  history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/><polyline points="12 7 12 12 15 14"/>',
   signal: '<path d="M2 20h.01"/><path d="M7 20v-4"/><path d="M12 20v-8"/><path d="M17 20V8"/><path d="M22 4v16"/>',
 };
 function icon(name, size = 20) {

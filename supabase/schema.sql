@@ -813,3 +813,423 @@ begin
     end if;
   end loop;
 end $$;
+
+-- =====================================================================
+--  VERSION 1.3 — forums, annonces, vue modération et journal,
+--  émojis et stickers de serveur, super réactions, profils personnalisés
+-- =====================================================================
+--  Nouvelles permissions :
+--   65536 Publier des annonces   131072 Gérer les émojis et stickers
+
+-- Types de salons : textuel, vocal, forum, annonces
+alter table public.channels drop constraint if exists channels_kind_check;
+alter table public.channels add constraint channels_kind_check check (kind in ('text', 'voice', 'forum', 'announcement'));
+alter table public.channels add column if not exists forum_tags jsonb not null default '[]'::jsonb;
+
+-- Serveurs : couleur de bannière (quand il n'y a pas d'image)
+alter table public.servers add column if not exists banner_color text;
+
+-- Profils : thème en deux couleurs, décoration d'avatar, style du nom
+alter table public.profiles add column if not exists theme_colors text[];
+alter table public.profiles add column if not exists avatar_decoration text;
+alter table public.profiles add column if not exists name_style jsonb;
+do $$ begin
+  alter table public.profiles add constraint profiles_theme_len check (theme_colors is null or cardinality(theme_colors) <= 2);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table public.profiles add constraint profiles_deco_len check (char_length(avatar_decoration) <= 24);
+exception when duplicate_object then null; end $$;
+
+-- Publications de forum : chaque publication a son propre fil de messages
+create table if not exists public.posts (
+  id              uuid primary key default gen_random_uuid(),
+  channel_id      uuid not null references public.channels (id) on delete cascade,
+  author_id       uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  title           text not null check (char_length(title) between 1 and 100),
+  tags            text[] not null default '{}',
+  pinned          boolean not null default false,
+  locked          boolean not null default false,
+  message_count   int not null default 0,
+  created_at      timestamptz not null default now(),
+  last_message_at timestamptz not null default now()
+);
+create index if not exists posts_channel on public.posts (channel_id, last_message_at desc);
+
+alter table public.messages add column if not exists post_id uuid references public.posts (id) on delete cascade;
+alter table public.messages add column if not exists sticker jsonb;
+alter table public.messages add column if not exists crosspost jsonb;
+alter table public.messages add column if not exists published_at timestamptz;
+create index if not exists messages_post on public.messages (post_id, created_at desc);
+
+-- Salons d'annonces suivis depuis d'autres serveurs
+create table if not exists public.channel_follows (
+  source_id  uuid not null references public.channels (id) on delete cascade,
+  target_id  uuid not null references public.channels (id) on delete cascade,
+  created_by uuid references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now(),
+  primary key (source_id, target_id)
+);
+
+-- Émojis et stickers de serveur (visibles par tous, utilisables partout)
+create table if not exists public.server_emojis (
+  id         uuid primary key default gen_random_uuid(),
+  server_id  uuid not null references public.servers (id) on delete cascade,
+  name       text not null check (name ~ '^[a-zA-Z0-9_]{2,32}$'),
+  url        text not null,
+  animated   boolean not null default false,
+  created_by uuid references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create unique index if not exists server_emojis_name on public.server_emojis (server_id, lower(name));
+
+create table if not exists public.server_stickers (
+  id         uuid primary key default gen_random_uuid(),
+  server_id  uuid not null references public.servers (id) on delete cascade,
+  name       text not null check (char_length(name) between 2 and 30),
+  url        text not null,
+  created_by uuid references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create index if not exists server_stickers_server on public.server_stickers (server_id);
+
+-- Réactions : émojis de serveur (plus longs) et super réactions
+alter table public.reactions drop constraint if exists reactions_emoji_check;
+do $$ begin
+  alter table public.reactions add constraint reactions_emoji_len check (char_length(emoji) between 1 and 80);
+exception when duplicate_object then null; end $$;
+alter table public.reactions add column if not exists super boolean not null default false;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'reactions_pkey' and cardinality(conkey) = 4) then
+    alter table public.reactions drop constraint if exists reactions_pkey;
+    alter table public.reactions add primary key (message_id, user_id, emoji, super);
+  end if;
+end $$;
+
+-- Journal de modération
+create table if not exists public.audit_log (
+  id         bigint generated always as identity primary key,
+  server_id  uuid not null references public.servers (id) on delete cascade,
+  actor_id   uuid references public.profiles (id) on delete set null,
+  action     text not null,
+  target_id  uuid,
+  details    jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+create index if not exists audit_log_server on public.audit_log (server_id, created_at desc);
+create index if not exists audit_log_target on public.audit_log (server_id, target_id);
+
+-- ----------------------------------------------------------------------
+--  Fonctions d'aide version 1.3
+-- ----------------------------------------------------------------------
+create or replace function public.is_moderator(sid uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select (public.member_permissions(sid) & (2 | 16 | 32 | 64 | 128)) <> 0;
+$$;
+
+create or replace function public.channel_kind(cid uuid) returns text
+language sql stable security definer set search_path = public as $$
+  select kind from channels where id = cid;
+$$;
+
+-- Écrire dans un salon : textuel, fil d'une publication de forum (non verrouillée), annonces avec la permission
+create or replace function public.can_post_message(cid uuid, pid uuid, with_files boolean) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.can_post(cid, with_files) and case public.channel_kind(cid)
+    when 'forum' then pid is not null and exists (
+      select 1 from posts p where p.id = pid and p.channel_id = cid
+        and (not p.locked or public.has_perm(public.channel_server(cid), 128)))
+    when 'announcement' then pid is null and public.has_perm(public.channel_server(cid), 65536)
+    else pid is null
+  end;
+$$;
+
+create or replace function public.log_action(sid uuid, act text, target uuid, info jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if sid is null or auth.uid() is null then return; end if;
+  if not exists (select 1 from servers where id = sid) then return; end if; -- serveur en cours de suppression
+  insert into audit_log (server_id, actor_id, action, target_id, details) values (sid, auth.uid(), act, target, coalesce(info, '{}'::jsonb));
+exception when foreign_key_violation then null; -- serveur en cours de suppression
+end $$;
+revoke execute on function public.log_action(uuid, text, uuid, jsonb) from public, anon, authenticated;
+
+-- ----------------------------------------------------------------------
+--  Actions version 1.3
+-- ----------------------------------------------------------------------
+create or replace function public.timeout_member(sid uuid, uid uuid, minutes int) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not has_perm(sid, 64) or not outranks(sid, uid) then raise exception 'Tu ne peux pas exclure cette personne'; end if;
+  update server_members set timeout_until = case when minutes > 0 then now() + make_interval(mins => minutes) end
+   where server_id = sid and user_id = uid;
+  perform log_action(sid, case when minutes > 0 then 'timeout' else 'timeout_end' end, uid, jsonb_build_object('minutes', minutes));
+end $$;
+
+create or replace function public.ban_member(sid uuid, uid uuid, why text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not has_perm(sid, 32) or not outranks(sid, uid) then raise exception 'Tu ne peux pas bannir cette personne'; end if;
+  insert into bans (server_id, user_id, reason, banned_by) values (sid, uid, coalesce(why, ''), auth.uid())
+  on conflict (server_id, user_id) do update set reason = excluded.reason, banned_by = excluded.banned_by;
+  perform set_config('midcord.quiet', '1', true);
+  delete from server_members where server_id = sid and user_id = uid;
+  perform set_config('midcord.quiet', '', true);
+  perform log_action(sid, 'ban', uid, jsonb_build_object('reason', coalesce(why, '')));
+end $$;
+
+-- Supprime les messages récents d'un membre dans tout le serveur
+create or replace function public.purge_member_messages(sid uuid, uid uuid, hours int) returns int
+language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if not has_perm(sid, 128) or (uid <> auth.uid() and not outranks(sid, uid)) then
+    raise exception 'Il te faut la permission « Gérer les messages » sur cette personne';
+  end if;
+  perform set_config('midcord.quiet', '1', true);
+  delete from messages m using channels c
+   where c.id = m.channel_id and c.server_id = sid and m.author_id = uid
+     and m.created_at > now() - make_interval(hours => greatest(1, least(hours, 24 * 7)));
+  get diagnostics n = row_count;
+  perform set_config('midcord.quiet', '', true);
+  perform log_action(sid, 'purge', uid, jsonb_build_object('hours', hours, 'count', n));
+  return n;
+end $$;
+
+create or replace function public.set_post_flags(pid uuid, is_pinned boolean, is_locked boolean) returns void
+language plpgsql security definer set search_path = public as $$
+declare p posts%rowtype;
+begin
+  select * into p from posts where id = pid;
+  if p.id is null then raise exception 'Publication introuvable'; end if;
+  if not (can_view_channel(p.channel_id) and has_perm(channel_server(p.channel_id), 128)) then
+    raise exception 'Il te faut la permission « Gérer les messages »';
+  end if;
+  update posts set pinned = coalesce(is_pinned, pinned), locked = coalesce(is_locked, locked) where id = pid;
+  perform log_action(channel_server(p.channel_id), 'post_update', p.author_id,
+    jsonb_build_object('title', p.title, 'pinned', coalesce(is_pinned, p.pinned), 'locked', coalesce(is_locked, p.locked)));
+end $$;
+
+-- Suivre un salon d'annonces dans un salon textuel d'un autre serveur
+create or replace function public.follow_channel(src uuid, dst uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if channel_kind(src) <> 'announcement' or not can_view_channel(src) then raise exception 'Salon d''annonces introuvable'; end if;
+  if channel_kind(dst) <> 'text' or not can_view_channel(dst) or not has_perm(channel_server(dst), 8) then
+    raise exception 'Il te faut la permission « Gérer les salons » sur le salon de destination';
+  end if;
+  insert into channel_follows (source_id, target_id, created_by) values (src, dst, auth.uid()) on conflict do nothing;
+  perform log_action(channel_server(dst), 'follow', null, jsonb_build_object('channel', (select name from channels where id = src)));
+end $$;
+
+-- Publier une annonce : copiée dans tous les salons qui suivent ce salon
+create or replace function public.publish_message(mid uuid) returns int
+language plpgsql security definer set search_path = public as $$
+declare m messages%rowtype; s servers%rowtype; c channels%rowtype; n int;
+begin
+  select * into m from messages where id = mid;
+  if m.id is null or m.channel_id is null then raise exception 'Message introuvable'; end if;
+  select * into c from channels where id = m.channel_id;
+  if c.kind <> 'announcement' then raise exception 'Seuls les messages d''un salon d''annonces se publient'; end if;
+  if not (m.author_id = auth.uid() or has_perm(c.server_id, 65536)) then raise exception 'Il te faut la permission « Publier des annonces »'; end if;
+  if m.published_at is not null then raise exception 'Ce message est déjà publié'; end if;
+  select * into s from servers where id = c.server_id;
+  insert into messages (channel_id, author_id, content, attachments, sticker, crosspost)
+  select f.target_id, m.author_id, m.content, m.attachments, m.sticker,
+         jsonb_build_object('server', s.name, 'channel', c.name, 'icon', s.icon_url, 'source', m.id)
+    from channel_follows f where f.source_id = c.id;
+  get diagnostics n = row_count;
+  update messages set published_at = now() where id = mid;
+  return n;
+end $$;
+
+-- Aperçu d'une invitation avant de rejoindre (nom, icône, bannière, membres)
+create or replace function public.invite_preview(code text) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare sid uuid; c text := lower(trim(code)); inv invites%rowtype; s servers%rowtype;
+begin
+  select id into sid from servers where invite_code = c;
+  if sid is null then
+    select * into inv from invites where lower(invites.code) = c;
+    if inv.code is null or (inv.expires_at is not null and inv.expires_at < now())
+       or (inv.max_uses is not null and inv.uses >= inv.max_uses) then return null; end if;
+    sid := inv.server_id;
+  end if;
+  select * into s from servers where id = sid;
+  return jsonb_build_object('id', s.id, 'name', s.name, 'icon_url', s.icon_url, 'banner_url', s.banner_url,
+    'banner_color', s.banner_color, 'description', s.description,
+    'members', (select count(*) from server_members where server_id = sid),
+    'member', exists (select 1 from server_members where server_id = sid and user_id = auth.uid()));
+end $$;
+
+grant execute on function public.is_moderator(uuid)                         to authenticated;
+grant execute on function public.purge_member_messages(uuid, uuid, int)     to authenticated;
+grant execute on function public.set_post_flags(uuid, boolean, boolean)     to authenticated;
+grant execute on function public.follow_channel(uuid, uuid)                 to authenticated;
+grant execute on function public.publish_message(uuid)                      to authenticated;
+grant execute on function public.invite_preview(text)                       to authenticated;
+
+-- ----------------------------------------------------------------------
+--  Déclencheurs version 1.3 (journal de modération, compteurs du forum)
+-- ----------------------------------------------------------------------
+create or replace function public.on_post_message() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'INSERT' and new.post_id is not null then
+    update posts set last_message_at = new.created_at, message_count = message_count + 1 where id = new.post_id;
+  elsif tg_op = 'DELETE' and old.post_id is not null then
+    update posts set message_count = greatest(0, message_count - 1) where id = old.post_id;
+  end if;
+  return null;
+end $$;
+drop trigger if exists post_message on public.messages;
+create trigger post_message after insert or delete on public.messages
+  for each row execute function public.on_post_message();
+
+create or replace function public.audit_trigger() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare sid uuid; rname text;
+begin
+  if auth.uid() is null or coalesce(current_setting('midcord.quiet', true), '') = '1' then return null; end if;
+  if tg_table_name = 'server_members' and tg_op = 'DELETE' then
+    if old.user_id <> auth.uid() then perform log_action(old.server_id, 'kick', old.user_id, '{}'); end if;
+  elsif tg_table_name = 'bans' and tg_op = 'DELETE' then
+    perform log_action(old.server_id, 'unban', old.user_id, '{}');
+  elsif tg_table_name = 'member_roles' then
+    select name into rname from roles where id = coalesce(new.role_id, old.role_id);
+    if rname is not null then
+      perform log_action(coalesce(new.server_id, old.server_id), case tg_op when 'INSERT' then 'role_add' else 'role_remove' end,
+        coalesce(new.user_id, old.user_id), jsonb_build_object('role', rname));
+    end if;
+  elsif tg_table_name = 'roles' then
+    perform log_action(coalesce(new.server_id, old.server_id), 'role_' || lower(tg_op), null,
+      jsonb_build_object('role', coalesce(new.name, old.name)));
+  elsif tg_table_name = 'channels' then
+    perform log_action(coalesce(new.server_id, old.server_id), 'channel_' || lower(tg_op), null,
+      jsonb_build_object('channel', coalesce(new.name, old.name), 'kind', coalesce(new.kind, old.kind)));
+  elsif tg_table_name = 'servers' and tg_op = 'UPDATE' then
+    perform log_action(new.id, 'server_update', null, jsonb_build_object('name', new.name));
+  elsif tg_table_name = 'invites' and tg_op = 'INSERT' then
+    perform log_action(new.server_id, 'invite_create', null, jsonb_build_object('code', new.code));
+  elsif tg_table_name = 'messages' and tg_op = 'DELETE' then
+    if old.channel_id is not null and old.author_id <> auth.uid()
+       and exists (select 1 from channels where id = old.channel_id) then -- pas lors de la suppression d'un salon
+      sid := channel_server(old.channel_id);
+      perform log_action(sid, 'message_delete', old.author_id, jsonb_build_object(
+        'channel', (select name from channels where id = old.channel_id), 'content', left(old.content, 200)));
+    end if;
+  elsif tg_table_name in ('server_emojis', 'server_stickers') then
+    perform log_action(coalesce(new.server_id, old.server_id),
+      case tg_table_name when 'server_emojis' then 'emoji_' else 'sticker_' end || lower(tg_op), null,
+      jsonb_build_object('name', coalesce(new.name, old.name)));
+  end if;
+  return null;
+end $$;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['server_members', 'bans', 'member_roles', 'roles', 'channels', 'servers', 'invites', 'messages', 'server_emojis', 'server_stickers'] loop
+    execute format('drop trigger if exists audit_%s on public.%I', t, t);
+    execute format('create trigger audit_%s after %s on public.%I for each row execute function public.audit_trigger()', t,
+      case t when 'messages' then 'delete' when 'bans' then 'delete' when 'server_members' then 'delete'
+             when 'servers' then 'update' when 'invites' then 'insert' else 'insert or update or delete' end, t);
+  end loop;
+end $$;
+
+-- ----------------------------------------------------------------------
+--  Règles de sécurité version 1.3
+-- ----------------------------------------------------------------------
+alter table public.posts           enable row level security;
+alter table public.channel_follows enable row level security;
+alter table public.server_emojis   enable row level security;
+alter table public.server_stickers enable row level security;
+alter table public.audit_log       enable row level security;
+
+drop policy if exists messages_insert on public.messages;
+create policy messages_insert on public.messages for insert to authenticated with check (
+  author_id = auth.uid() and crosspost is null and published_at is null and (
+    (channel_id is not null and public.can_post_message(channel_id, post_id, jsonb_array_length(attachments) > 0)) or
+    (thread_id  is not null and post_id is null and public.is_dm_member(thread_id))
+  )
+);
+
+drop policy if exists posts_select on public.posts;
+create policy posts_select on public.posts for select to authenticated using (public.can_view_channel(channel_id));
+drop policy if exists posts_insert on public.posts;
+create policy posts_insert on public.posts for insert to authenticated with check (
+  author_id = auth.uid() and not pinned and not locked
+  and public.channel_kind(channel_id) = 'forum' and public.can_post(channel_id, false)
+);
+drop policy if exists posts_update on public.posts;
+create policy posts_update on public.posts for update to authenticated
+  using (author_id = auth.uid() or public.has_perm(public.channel_server(channel_id), 128))
+  with check (author_id = auth.uid() or public.has_perm(public.channel_server(channel_id), 128));
+drop policy if exists posts_delete on public.posts;
+create policy posts_delete on public.posts for delete to authenticated
+  using (author_id = auth.uid() or public.has_perm(public.channel_server(channel_id), 128));
+
+drop policy if exists follows_select on public.channel_follows;
+create policy follows_select on public.channel_follows for select to authenticated
+  using (public.can_view_channel(source_id) or public.can_view_channel(target_id));
+drop policy if exists follows_delete on public.channel_follows;
+create policy follows_delete on public.channel_follows for delete to authenticated
+  using (public.has_perm(public.channel_server(target_id), 8) or public.has_perm(public.channel_server(source_id), 8));
+
+drop policy if exists emojis_select on public.server_emojis;
+create policy emojis_select on public.server_emojis for select to authenticated using (true);
+drop policy if exists emojis_insert on public.server_emojis;
+create policy emojis_insert on public.server_emojis for insert to authenticated with check (
+  created_by = auth.uid() and public.has_perm(server_id, 131072)
+  and (select count(*) from public.server_emojis e where e.server_id = server_emojis.server_id) < 100
+);
+drop policy if exists emojis_update on public.server_emojis;
+create policy emojis_update on public.server_emojis for update to authenticated
+  using (public.has_perm(server_id, 131072)) with check (public.has_perm(server_id, 131072));
+drop policy if exists emojis_delete on public.server_emojis;
+create policy emojis_delete on public.server_emojis for delete to authenticated using (public.has_perm(server_id, 131072));
+
+drop policy if exists stickers_select on public.server_stickers;
+create policy stickers_select on public.server_stickers for select to authenticated using (true);
+drop policy if exists stickers_insert on public.server_stickers;
+create policy stickers_insert on public.server_stickers for insert to authenticated with check (
+  created_by = auth.uid() and public.has_perm(server_id, 131072)
+  and (select count(*) from public.server_stickers e where e.server_id = server_stickers.server_id) < 30
+);
+drop policy if exists stickers_update on public.server_stickers;
+create policy stickers_update on public.server_stickers for update to authenticated
+  using (public.has_perm(server_id, 131072)) with check (public.has_perm(server_id, 131072));
+drop policy if exists stickers_delete on public.server_stickers;
+create policy stickers_delete on public.server_stickers for delete to authenticated using (public.has_perm(server_id, 131072));
+
+drop policy if exists audit_select on public.audit_log;
+create policy audit_select on public.audit_log for select to authenticated using (public.is_moderator(server_id));
+
+-- Colonnes modifiables directement
+grant select, insert, update, delete on public.posts, public.server_emojis, public.server_stickers to authenticated;
+grant select, delete on public.channel_follows to authenticated;
+grant select on public.audit_log to authenticated;
+revoke insert, update, delete on public.audit_log from authenticated;
+revoke update on public.posts from authenticated;
+grant update (title, tags) on public.posts to authenticated;
+revoke update on public.server_emojis from authenticated;
+grant update (name) on public.server_emojis to authenticated;
+revoke update on public.server_stickers from authenticated;
+grant update (name) on public.server_stickers to authenticated;
+grant update (name, icon_url, description, banner_url, banner_color, default_permissions) on public.servers to authenticated;
+grant update (username, display_name, avatar_url, status_text, banner_url, banner_color, bio, pronouns,
+              theme_colors, avatar_decoration, name_style)
+  on public.profiles to authenticated;
+
+-- Temps réel pour les nouvelles tables
+do $$
+declare t text;
+begin
+  foreach t in array array['posts', 'server_emojis', 'server_stickers', 'channel_follows'] loop
+    if not exists (
+      select 1 from pg_publication_tables
+       where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t
+    ) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;
