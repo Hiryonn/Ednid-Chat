@@ -21,6 +21,7 @@ class VoiceRoom {
     this.peers = new Map();      // userId -> pair
     this.info = new Map();       // userId -> données presence
     this.speaking = new Set();
+    this.lastVoice = new Map(); // id -> instant du dernier son au-dessus du seuil
     this.muted = false;
     this.deafened = false;
     this.mic = null;
@@ -172,6 +173,7 @@ class VoiceRoom {
     for (const sid of peer.audioEls.keys()) this.detachAudio(peer, sid);
     this.peers.delete(id);
     this.speaking.delete(id);
+    this.lastVoice.delete(id);
   }
 
   send(to, data) {
@@ -268,16 +270,33 @@ class VoiceRoom {
     return Math.sqrt(sum / a.buf.length);
   }
 
+  // Qui parle ? Le volume retombe entre les syllabes : sans précaution, l'indicateur
+  // vert clignote. On utilise donc deux seuils (plus haut pour commencer à parler que
+  // pour continuer) et on garde le vert un court instant après le dernier son.
   measure() {
-    const next = new Set();
-    if (!this.muted && !this.noMic && this.level('me') > 0.035) next.add(this.userId);
-    for (const key of this.analysers.keys()) {
-      if (key === 'me') continue;
-      const [uid, sid] = key.split('|');
-      const kind = this.info.get(uid)?.streams?.[sid];
-      if (kind === 'screen') continue;
-      if (!this.deafened && this.level(key) > 0.03) next.add(uid);
+    const now = performance.now();
+    const HOLD_MS = 400;
+    const levels = new Map(); // id -> volume le plus fort de ses flux (micro)
+    if (!this.muted && !this.noMic) levels.set(this.userId, this.level('me'));
+    if (!this.deafened) {
+      for (const key of this.analysers.keys()) {
+        if (key === 'me') continue;
+        const [uid, sid] = key.split('|');
+        const kind = this.info.get(uid)?.streams?.[sid];
+        if (kind === 'screen') continue;
+        levels.set(uid, Math.max(levels.get(uid) || 0, this.level(key)));
+      }
     }
+    const next = new Set();
+    for (const [id, lvl] of levels) {
+      const start = id === this.userId ? 0.035 : 0.03;
+      const threshold = this.speaking.has(id) ? start * 0.55 : start;
+      if (lvl > threshold) this.lastVoice.set(id, now);
+      const last = this.lastVoice.get(id);
+      if (last !== undefined && now - last < HOLD_MS) next.add(id);
+    }
+    // Micro coupé, casque coupé ou personne partie : l'indicateur s'éteint tout de suite
+    for (const id of this.lastVoice.keys()) if (!levels.has(id)) this.lastVoice.delete(id);
     const changed = next.size !== this.speaking.size || [...next].some(id => !this.speaking.has(id));
     this.speaking = next;
     if (changed) this.emit();
