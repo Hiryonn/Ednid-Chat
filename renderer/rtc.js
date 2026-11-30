@@ -8,7 +8,7 @@
  * personnes changent leur flux en même temps.
  */
 class VoiceRoom {
-  constructor({ sb, roomId, userId, iceServers, audio, sinkId, volumes, outputVolume, onChange }) {
+  constructor({ sb, roomId, userId, iceServers, audio, sinkId, volumes, outputVolume, onChange, denoise }) {
     this.sb = sb;
     this.roomId = roomId;
     this.userId = userId;
@@ -21,6 +21,10 @@ class VoiceRoom {
     this.camCarrier = null; // flux envoyé aux autres pour la caméra (garde le même identifiant)
     this._camBusy = false;
     this.onChange = onChange || (() => {});
+    this.denoise = denoise || { on: true, strength: 0.5 }; // suppression de bruit avancée (denoise.js)
+    this.rawMic = null;
+    this.pipeline = null;
+    this.watched = new Set(); // personnes dont on regarde le stream (sinon image et son coupés)
 
     this.peers = new Map();      // userId -> pair
     this.info = new Map();       // userId -> données presence
@@ -40,7 +44,9 @@ class VoiceRoom {
   /* ------------------------------ Démarrage ------------------------------ */
   async start() {
     try {
-      this.mic = await navigator.mediaDevices.getUserMedia({ audio: this.audioConstraints, video: false });
+      this.rawMic = await navigator.mediaDevices.getUserMedia({ audio: this.audioConstraints, video: false });
+      this.pipeline = await createMicPipeline(this.rawMic, this.denoise);
+      this.mic = this.pipeline.stream;
       this.watchLevel('me', this.mic);
     } catch (err) {
       console.warn('Micro indisponible', err);
@@ -104,6 +110,11 @@ class VoiceRoom {
       const old = Date.now() - peer.created > 10000;
       if (!this.info.has(id) && (peer.seen || old)) this.closePeer(id);
     }
+    // Plus de stream chez quelqu'un : on arrête de le « regarder »
+    for (const uid of [...this.watched]) {
+      if (!Object.values(this.info.get(uid)?.streams || {}).includes('screen')) this.watched.delete(uid);
+    }
+    this.applyStreamGains();
     this.emit();
   }
 
@@ -152,6 +163,7 @@ class VoiceRoom {
     pc.ontrack = ({ track, streams }) => {
       const stream = streams[0] || new MediaStream([track]);
       peer.streams.set(stream.id, stream);
+      if (track.kind === 'video' && this.isScreenStream(id, stream.id)) track.enabled = this.watched.has(id);
       if (track.kind === 'audio') this.attachAudio(peer, stream);
       stream.onremovetrack = () => {
         if (!stream.getTracks().length) {
@@ -246,7 +258,7 @@ class VoiceRoom {
     const ctx = this.outCtx();
     const src = ctx.createMediaStreamSource(stream);
     const gain = ctx.createGain();
-    gain.gain.value = this.volumeOf(peer.id);
+    gain.gain.value = this.gainOf(peer.id, stream.id);
     src.connect(gain).connect(this.master);
     peer.audioEls.set(stream.id, { el, src, gain });
     this.watchLevel(`${peer.id}|${stream.id}`, stream);
@@ -263,6 +275,30 @@ class VoiceRoom {
     this.analysers.delete(`${peer.id}|${streamId}`);
   }
 
+  isScreenStream(uid, sid) { return this.info.get(uid)?.streams?.[sid] === 'screen'; }
+  gainOf(uid, sid) {
+    return this.isScreenStream(uid, sid) && !this.watched.has(uid) ? 0 : this.volumeOf(uid);
+  }
+  /* Regarder / arrêter de regarder le stream de quelqu'un : image et son */
+  setWatching(uid, on) {
+    if (on) this.watched.add(uid); else this.watched.delete(uid);
+    this.applyStreamGains();
+    this.emit();
+  }
+  applyStreamGains() {
+    for (const peer of this.peers.values()) {
+      for (const [sid, a] of peer.audioEls) {
+        const v = this.gainOf(peer.id, sid);
+        if (this.out) a.gain.gain.setTargetAtTime(v, this.out.currentTime, 0.02); else a.gain.gain.value = v;
+      }
+      for (const [sid, stream] of peer.streams) {
+        if (!this.isScreenStream(peer.id, sid)) continue;
+        // Image non regardée : on ne la décode pas (moins de processeur)
+        for (const t of stream.getVideoTracks()) t.enabled = this.watched.has(peer.id);
+      }
+    }
+  }
+
   volumeOf(id) {
     const v = this.volumes[id];
     return typeof v === 'number' ? Math.max(0, Math.min(2, v)) : 1;
@@ -271,7 +307,7 @@ class VoiceRoom {
   setUserVolume(id, v) {
     this.volumes[id] = v;
     const peer = this.peers.get(id);
-    if (peer && this.out) for (const a of peer.audioEls.values()) a.gain.gain.setTargetAtTime(this.volumeOf(id), this.out.currentTime, 0.02);
+    if (peer && this.out) for (const [sid, a] of peer.audioEls) a.gain.gain.setTargetAtTime(this.gainOf(id, sid), this.out.currentTime, 0.02);
   }
 
   setOutputVolume(v) {
@@ -343,6 +379,7 @@ class VoiceRoom {
     if (this.deafened && !v) this.deafened = false;
     this.muted = v;
     for (const t of this.mic?.getAudioTracks() || []) t.enabled = !v;
+    for (const t of this.rawMic?.getAudioTracks() || []) t.enabled = !v;
     this.applyDeafen();
     this.publish();
     this.emit();
@@ -353,6 +390,7 @@ class VoiceRoom {
     if (v) { this._wasMuted = this.muted; this.muted = true; }
     else this.muted = !!this._wasMuted;
     for (const t of this.mic?.getAudioTracks() || []) t.enabled = !this.muted;
+    for (const t of this.rawMic?.getAudioTracks() || []) t.enabled = !this.muted;
     this.applyDeafen();
     this.publish();
     this.emit();
@@ -362,13 +400,28 @@ class VoiceRoom {
     if (this.master) this.master.gain.setTargetAtTime(this.deafened ? 0 : this.outVolume, this.out.currentTime, 0.02);
   }
 
+  /* Intensité de la suppression de bruit : en direct, sans couper */
+  setDenoiseStrength(v) {
+    this.denoise = { ...this.denoise, strength: v };
+    this.pipeline?.setStrength(v);
+  }
+
   /* Change de micro ou de réglages sans couper l'appel */
-  async setAudioConstraints(audio) {
+  async setAudioConstraints(audio, denoise) {
     this.audioConstraints = audio;
+    if (denoise) this.denoise = denoise;
     if (!this.mic) return;
     let fresh;
+    let pipe;
     try {
-      fresh = await navigator.mediaDevices.getUserMedia({ audio, video: false });
+      const raw = await navigator.mediaDevices.getUserMedia({ audio, video: false });
+      pipe = await createMicPipeline(raw, this.denoise);
+      this.rawMic?.getTracks().forEach(t => t.stop());
+      this.pipeline?.close();
+      this.rawMic = raw;
+      this.pipeline = pipe;
+      fresh = pipe.stream;
+      for (const t of raw.getAudioTracks()) t.enabled = !this.muted;
     } catch (err) {
       console.warn(err);
       return;
@@ -525,6 +578,8 @@ class VoiceRoom {
         speaking: this.speaking.has(id),
         camera,
         screen,
+        live: Object.values(info.streams || {}).includes('screen'), // stream annoncé, même s'il n'est pas regardé
+        watched: this.watched.has(id),
         state: peer ? peer.pc.connectionState : 'new',
       });
     }
@@ -543,7 +598,8 @@ class VoiceRoom {
     this.closed = true;
     clearInterval(this.meterTimer);
     for (const id of [...this.peers.keys()]) this.closePeer(id);
-    for (const s of [this.mic, this.cam, this.screen]) s?.getTracks().forEach(t => t.stop());
+    for (const s of [this.mic, this.rawMic, this.cam, this.screen]) s?.getTracks().forEach(t => t.stop());
+    this.pipeline?.close();
     this.analysers.clear();
     if (this.out) this.out.close().catch(() => {});
     try { await this.ch?.untrack(); } catch { /* */ }

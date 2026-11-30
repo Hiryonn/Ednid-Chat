@@ -15,6 +15,8 @@ Messagerie façon Discord pour la suite Ednid Factory : serveurs, salons texte e
 - **Fichiers** : images, vidéos, sons et tout fichier jusqu'à 50 Mo (bouton +, glisser-déposer ou coller une capture) ; images et vidéos marquables en **spoiler** (bouton ▒ avant l'envoi).
 - **Amis** : demandes par nom d'utilisateur, acceptation, liste en ligne, messages privés.
 - **Vocal** : salons vocaux et appels privés avec sonnerie, détection de la voix, couper le micro / sourdine, volume par personne (clic droit), suppression du bruit et de l'écho.
+- **Suppression de bruit avancée** (Paramètres → Voix et vidéo) : retire le bruit de fond constant (ventilateur, PC, clim) et coupe le micro entre les phrases (clavier, souris), avec une intensité réglable et un bouton « M'écouter ». Calculée sur le PC (`renderer/denoise.js`).
+- **Streams à la demande** : un partage d'écran n'est pas affiché tant qu'on ne clique pas sur « Regarder le stream » (ni image ni son) ; « Arrêter de regarder » le referme.
 - **Vidéo** : caméra et **partage d'écran** (écran entier ou fenêtre, avec le son du PC), vignette agrandie et plein écran.
 - **Notifications** : messages privés, mentions et appels, badges non lus, sons, réduction dans la zone de notification à la fermeture.
 - **Forums** : salons forum où chaque publication a un titre, des étiquettes et son propre fil de réponses ; recherche, filtre par étiquette, tri, publications épinglées ou verrouillées par les modérateurs.

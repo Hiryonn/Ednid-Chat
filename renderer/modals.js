@@ -474,6 +474,8 @@ function showScreenPicker(list) {
 function openSettings(startTab = 'profile') {
   let tab = startTab;
   let testStream = null;
+  let testPipe = null;
+  let testEcho = null;
   let testTimer = null;
   let camPreview = null;
   const nav = h('div', { class: 'set-nav' });
@@ -483,6 +485,9 @@ function openSettings(startTab = 'profile') {
     clearInterval(testTimer);
     testStream?.getTracks().forEach(t => t.stop());
     testStream = null;
+    testPipe?.close();
+    testPipe = null;
+    if (testEcho) { testEcho.srcObject = null; testEcho.remove(); testEcho = null; }
     camPreview?.getTracks().forEach(t => t.stop());
     camPreview = null;
   };
@@ -670,17 +675,21 @@ function openSettings(startTab = 'profile') {
     h('div', null, h('strong', null, label), desc ? h('small', null, desc) : null),
     h('input', { type: 'checkbox', class: 'switch', checked: !!settings[key], onchange: e => { settings[key] = e.target.checked; saveSettings(); after?.(); } }));
 
-  const applyAudio = () => { if (S.voice && !S.voice.connecting) S.voice.room.setAudioConstraints(audioConstraints()); startTest(); };
+  const applyAudio = () => { if (S.voice && !S.voice.connecting) S.voice.room.setAudioConstraints(audioConstraints(), denoiseOptions()); startTest(); };
   const meterBar = h('div', { class: 'meter' }, h('div', { class: 'meter-fill' }));
   const startTest = async () => {
     clearInterval(testTimer);
     testStream?.getTracks().forEach(t => t.stop());
+    testPipe?.close();
     try {
       testStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints() });
+      // La barre (et l'écoute) montrent le son après la suppression de bruit, comme les autres l'entendent
+      testPipe = await createMicPipeline(testStream, denoiseOptions());
+      if (testEcho) testEcho.srcObject = testPipe.stream;
       const ctx = Sounds.context();
       const an = ctx.createAnalyser();
       an.fftSize = 512;
-      ctx.createMediaStreamSource(testStream).connect(an);
+      ctx.createMediaStreamSource(testPipe.stream).connect(an);
       const buf = new Uint8Array(an.fftSize);
       testTimer = setInterval(() => {
         an.getByteTimeDomainData(buf);
@@ -694,6 +703,38 @@ function openSettings(startTab = 'profile') {
     } catch {
       meterBar.firstChild.style.width = '0%';
     }
+  };
+
+  // Suppression de bruit Midcord : interrupteur, intensité en direct, écoute de soi
+  const denoiseBlock = () => {
+    const cur = Math.round((settings.denoiseStrength ?? 0.5) * 100);
+    const val = h('span', { class: 'muted' }, cur + ' %');
+    const range = h('input', { type: 'range', min: 0, max: 100, step: 5, value: cur, style: { flex: 1 }, disabled: !settings.denoise });
+    range.addEventListener('input', () => {
+      settings.denoiseStrength = Number(range.value) / 100;
+      val.textContent = range.value + ' %';
+      saveSettings();
+      testPipe?.setStrength(settings.denoiseStrength);
+      S.voice?.room?.setDenoiseStrength?.(settings.denoiseStrength);
+    });
+    const listen = h('button', { class: 'btn ghost small', type: 'button', onclick: () => {
+      if (testEcho) { testEcho.srcObject = null; testEcho.remove(); testEcho = null; listen.textContent = 'M’écouter'; return; }
+      testEcho = new Audio();
+      if (settings.speakerId && testEcho.setSinkId) testEcho.setSinkId(settings.speakerId).catch(() => {});
+      testEcho.srcObject = testPipe ? testPipe.stream : testStream;
+      document.body.append(testEcho);
+      testEcho.play().catch(() => {});
+      listen.textContent = 'Arrêter l’écoute';
+    } }, 'M’écouter');
+    return h('div', { class: 'denoise-box' },
+      h('label', { class: 'toggle-row' },
+        h('div', null, h('strong', null, icon('sparkles', 14), ' Suppression de bruit avancée'),
+          h('small', null, 'Retire le bruit de fond constant (ventilateur, PC, clim, souffle) et coupe le micro entre tes phrases (clavier, souris). Tout est calculé sur ton PC.')),
+        h('input', { type: 'checkbox', class: 'switch', checked: !!settings.denoise, onchange: e => {
+          settings.denoise = e.target.checked; saveSettings(); range.disabled = !settings.denoise; applyAudio();
+        } })),
+      h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Intensité'), range, val),
+      h('div', { class: 'row' }, listen, h('span', { class: 'muted small' }, 'Mets un casque pour t’écouter sans écho : tu entends ce que les autres entendent.')));
   };
 
   const drawVoice = async () => {
@@ -723,7 +764,8 @@ function openSettings(startTab = 'profile') {
       outputVolumeRow(),
       h('label', null, 'Test du micro — parle pour voir la barre bouger'), meterBar,
       h('h3', null, 'Traitement de la voix'),
-      toggle('Suppression du bruit', 'Retire les bruits de fond (clavier, ventilateur…)', 'noiseSuppression', applyAudio),
+      denoiseBlock(),
+      toggle('Suppression du bruit du navigateur', 'Filtre de base de Chromium, en plus de celui de Midcord', 'noiseSuppression', applyAudio),
       toggle("Annulation de l'écho", "Évite que les autres s'entendent dans tes haut-parleurs", 'echoCancellation', applyAudio),
       toggle('Gain automatique', 'Ajuste le volume de ton micro tout seul', 'autoGain', applyAudio),
       h('h3', null, 'Vidéo'),

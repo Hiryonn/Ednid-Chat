@@ -191,7 +191,11 @@ function voiceUserList(c) {
       avatarEl(u.id, 22, { speaking, sid: c.server_id }),
       h('span', { class: 'ellipsis' }, displayName(u.id, c.server_id)),
       h('span', { class: 'vu-icons' },
-        u.screen ? h('span', { class: 'live-tag' }, 'LIVE') : null,
+        u.screen ? tip(h('span', { class: 'live-tag clickable', onclick: e => {
+          e.stopPropagation();
+          if (live && u.id !== S.me.id) { go({ kind: 'server', serverId: c.server_id, channelId: c.id }); watchStream(u.id, true); }
+          else openChannel(c);
+        } }, 'LIVE'), live && u.id !== S.me.id ? 'Regarder le stream' : 'Rejoindre pour regarder') : null,
         u.video ? icon('video', 14) : null,
         u.deafened ? icon('headphonesOff', 14) : u.muted ? icon('micOff', 14) : null));
   }));
@@ -382,7 +386,12 @@ function createTile(key) {
     video,
     h('div', { class: 'tile-avatar' }),
     h('div', { class: 'tile-name' }),
-    h('button', { class: 'tile-full icon-btn', onclick: e => { e.stopPropagation(); (el.requestFullscreen ? el.requestFullscreen() : null); } }, icon('maximize', 16)));
+    h('button', { class: 'tile-full icon-btn', onclick: e => { e.stopPropagation(); (el.requestFullscreen ? el.requestFullscreen() : null); } }, icon('maximize', 16)),
+    h('div', { class: 'tile-watch' },
+      h('span', { class: 'live-tag big' }, 'EN DIRECT'),
+      h('strong', { class: 'tile-watch-name' }),
+      h('button', { class: 'btn', onclick: e => { e.stopPropagation(); watchStream(key.split(':')[0], true); } }, icon('screen', 16), 'Regarder le stream')),
+    h('button', { class: 'tile-stop btn small ghost', onclick: e => { e.stopPropagation(); watchStream(key.split(':')[0], false); } }, icon('x', 14), 'Arrêter de regarder'));
   el.addEventListener('click', () => {
     S.stageFocus = S.stageFocus === key ? null : key;
     renderStage();
@@ -411,7 +420,11 @@ function renderStage() {
   const want = [];
   for (const p of parts) {
     want.push({ key: p.id + ':cam', p, stream: p.camera, screen: false });
-    if (p.screen) want.push({ key: p.id + ':screen', p, stream: p.screen, screen: true });
+    // Streams des autres : fermés par défaut, on choisit de les regarder
+    if (p.me ? p.screen : (p.live || p.screen)) {
+      const offer = !p.me && !p.watched;
+      want.push({ key: p.id + ':screen', p, stream: offer ? null : p.screen, screen: true, offer });
+    }
   }
   if (S.stageFocus && !want.some(w => w.key === S.stageFocus)) S.stageFocus = null;
   const focused = S.stageFocus;
@@ -432,6 +445,9 @@ function renderStage() {
     }
     t.el.classList.toggle('has-video', !!w.stream);
     t.el.classList.toggle('screen', w.screen);
+    t.el.classList.toggle('offer', !!w.offer);
+    t.el.classList.toggle('watching', w.screen && !p.me && !w.offer);
+    if (w.offer) t.el.querySelector('.tile-watch-name').textContent = `${displayName(p.id, S.voice.serverId)} partage son écran`;
     t.el.classList.toggle('mirror', p.me && !w.screen);
     t.el.classList.toggle('speaking', !w.screen && p.speaking);
     t.el.classList.toggle('focused', w.key === focused);
@@ -460,6 +476,16 @@ function renderStage() {
     grid._ro.observe(grid);
   }
   renderStageControls();
+}
+
+/* Regarder / arrêter de regarder un stream */
+function watchStream(uid, on) {
+  if (!S.voice || S.voice.connecting) return;
+  S.voice.room.setWatching(uid, on);
+  const key = uid + ':screen';
+  if (on) S.stageFocus = key;
+  else if (S.stageFocus === key) S.stageFocus = null;
+  renderStage();
 }
 
 /* Choisit le nombre de colonnes qui donne les plus grandes vignettes 16:9 */

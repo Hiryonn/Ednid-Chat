@@ -950,3 +950,19 @@ h3.clickable:hover { text-decoration: underline; }
 .fp-friend { display: inline-flex; align-items: center; gap: 4px; color: var(--green); font-weight: 700; font-size: 13px; }
 .profile-card.full .pc-body h2 { margin: 0; font-size: 22px; }
 .fp-pane { display: flex; flex-direction: column; gap: 6px; min-height: 140px; max-height: 300px; overflow-y: auto; padding-top: 6px; }
+
+/* Streams : fermés par défaut, on choisit de regarder */
+.tile-watch { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: linear-gradient(180deg, rgba(10, 10, 14, .55), rgba(10, 10, 14, .85)); z-index: 2; text-align: center; padding: 12px; }
+.tile.offer .tile-watch { display: flex; }
+.tile.offer .tile-avatar { filter: blur(2px); opacity: .5; }
+.tile-watch-name { font-size: 14px; color: #fff; }
+.live-tag.big { font-size: 12px; padding: 2px 8px; }
+.live-tag.clickable { cursor: pointer; }
+.strip .tile-watch .btn { padding: 6px 10px; font-size: 12px; }
+.strip .tile-watch-name { display: none; }
+.tile-stop { position: absolute; top: 8px; left: 8px; z-index: 2; display: none; background: rgba(0, 0, 0, .6); color: #fff; }
+.tile.watching:hover .tile-stop { display: inline-flex; }
+
+/* Suppression de bruit */
+.denoise-box { border: 1px solid rgba(154, 128, 255, .35); background: rgba(124, 92, 255, .06); border-radius: 12px; padding: 4px 14px 12px; display: flex; flex-direction: column; gap: 8px; }
+.denoise-box input[type=range] { accent-color: var(--accent); }
