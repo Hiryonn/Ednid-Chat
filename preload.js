@@ -9,4 +9,6 @@ contextBridge.exposeInMainWorld('ednid', {
   show: () => ipcRenderer.send('show'),
   quit: () => ipcRenderer.send('quit'),
   version: () => ipcRenderer.invoke('version'),
+  // Ouvre le launcher Ednid Factory (Rejoindre, profil) : ednid-factory://…
+  openLauncher: url => ipcRenderer.invoke('open-launcher', url),
 });

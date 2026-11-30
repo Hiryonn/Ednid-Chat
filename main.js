@@ -131,6 +131,16 @@ app.whenReady().then(() => {
   ipcMain.on('show', showWindow);
   ipcMain.on('quit', () => { quitting = true; app.quit(); });
   ipcMain.handle('version', () => app.getVersion());
+  // Liens vers le launcher Ednid Factory, et seulement ceux-là
+  ipcMain.handle('open-launcher', async (_e, url) => {
+    if (!/^ednid-factory:\/\/(join|profile|app)\/[A-Za-z0-9_-]{1,100}$/.test(String(url || ''))) return false;
+    try {
+      await shell.openExternal(url);
+      return true;
+    } catch {
+      return false;
+    }
+  });
 
   createWindow();
   createTray();

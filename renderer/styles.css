@@ -706,3 +706,11 @@ blockquote { margin: 2px 0; padding-left: 10px; border-left: 4px solid var(--bg-
 /* Recadrage des images (avatar, bannière) */
 .crop-canvas { display: block; border-radius: 10px; background: var(--bg-1); cursor: grab; touch-action: none; user-select: none; }
 .crop-canvas:active { cursor: grabbing; }
+/* Activité Ednid Factory (renderer/launcher.js) */
+.la-line { color: var(--green) !important; display: flex; align-items: center; gap: 3px; }
+.la-line svg { flex-shrink: 0; }
+small.la-friend { font-size: 12px; }
+.la-card { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin-top: 6px; border-radius: 8px; background: var(--bg-2, rgba(0,0,0,.2)); }
+.la-text { flex: 1; min-width: 0; font-size: 13px; }
+.la-details { color: var(--green); }
+.la-state { color: var(--muted); font-size: 12px; }

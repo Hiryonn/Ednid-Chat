@@ -327,7 +327,11 @@ function openProfileCard(userId, anchor) {
       try { await sendFriendRequest(p.username); toast("Demande d'ami envoyée !", 'info'); popoverClose?.(); } catch (ex) { toast(friendlyError(ex), 'error'); }
     } }, icon('users', 16), 'Ajouter'));
     else if (f.status === 'pending' && f.addressee === S.me.id) actions.append(h('button', { class: 'btn small green', onclick: () => { popoverClose?.(); acceptFriend(f); } }, 'Accepter la demande'));
-  } else {
+  }
+  if (window.ednid && window.ednid.openLauncher && !LA.unavailable) {
+    actions.append(h('button', { class: 'btn small ghost', title: 'Ouvrir son profil dans le launcher Ednid Factory', onclick: () => { popoverClose?.(); openLauncherLink('profile', userId); } }, 'Profil Ednid Factory'));
+  }
+  if (isMe) {
     actions.append(h('button', { class: 'btn small ghost', onclick: () => { popoverClose?.(); openSettings('profile'); } }, 'Modifier mon profil'));
     if (sid) actions.append(h('button', { class: 'btn small ghost', onclick: () => { popoverClose?.(); openServerProfile(sid); } }, 'Profil de serveur'));
   }
@@ -348,6 +352,7 @@ function openProfileCard(userId, anchor) {
       h('div', { class: 'muted' }, '@' + p.username, p.pronouns ? h('span', null, ' · ' + p.pronouns) : null),
       nick ? h('div', { class: 'muted small' }, 'Nom habituel : ' + nameOf(userId)) : null,
       p.status_text ? h('p', { class: 'pc-status' }, p.status_text) : null,
+      launcherActivityCard(userId),
       to ? h('div', { class: 'timeout-tag block' }, icon('clock', 12), ` Exclu jusqu’à ${to.toLocaleString('fr-FR', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}`) : null,
       p.bio ? [h('div', { class: 'pc-sep' }), h('div', { class: 'pc-label' }, 'À propos de moi'), h('div', { class: 'pc-bio', html: renderMarkdown(p.bio) })] : null,
       sid && info ? [h('div', { class: 'pc-sep' }),

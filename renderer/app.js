@@ -230,6 +230,7 @@ async function startApp(session) {
   await Promise.all([loadServers(), loadFriends(), loadThreads()]);
   subscribeDb();
   startPresence();
+  startLauncherActivity().catch(() => {}); // activité Ednid Factory des amis (renderer/launcher.js)
   if (window.ednid) window.ednid.onScreenPick(list => showScreenPicker(list));
 
   window.addEventListener('focus', () => { clearUnread(currentKey()); renderRail(); renderSidebar(); });

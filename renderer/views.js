@@ -149,7 +149,7 @@ function renderSidebar() {
         avatarEl(t.other, 32, { status: true }),
         h('div', { class: 'dm-text' },
           h('span', { class: 'ellipsis' }, nameOf(t.other)),
-          p.status_text ? h('small', { class: 'ellipsis' }, p.status_text) : null),
+          launcherActivityEl(t.other) || (p.status_text ? h('small', { class: 'ellipsis' }, p.status_text) : null)),
         inCall ? h('span', { class: 'in-call' }, icon('phone', 14)) : null,
         S.mentions.has(key) ? h('span', { class: 'badge inline' }, '•') : null);
     });
@@ -896,6 +896,7 @@ function friendRow(f) {
   const incoming = f.status === 'pending' && f.addressee === S.me.id;
   const outgoing = f.status === 'pending' && f.requester === S.me.id;
   const sub = incoming ? "Demande d'ami reçue" : outgoing ? "Demande d'ami envoyée" : (p.status_text || STATUS_LABEL[statusOf(uid)]);
+  const activity = f.status === 'accepted' ? launcherActivityEl(uid, 'la-friend') : null;
   const actions = [];
   if (f.status === 'accepted') {
     actions.push(tip(h('button', { class: 'round-icon', onclick: e => { e.stopPropagation(); openDm(uid); } }, icon('message', 18)), 'Envoyer un message'));
@@ -914,7 +915,7 @@ function friendRow(f) {
     avatarEl(uid, 36, { status: f.status === 'accepted' }),
     h('div', { class: 'friend-text' },
       h('div', null, h('strong', null, nameOf(uid)), h('span', { class: 'muted uname' }, ' @' + p.username)),
-      h('small', { class: 'muted' }, sub)),
+      activity || h('small', { class: 'muted' }, sub)),
     h('div', { class: 'friend-actions' }, actions));
 }
 
@@ -940,7 +941,7 @@ function renderMembers() {
       h('span', { class: 'ellipsis', style: { color: roleColor(sid, id) || '' } }, displayName(id, sid),
         s && s.owner_id === id ? tip(h('span', { class: 'crown' }, icon('crown', 14)), 'Propriétaire du serveur') : null,
         timedOutUntil(sid, id) ? tip(h('span', { class: 'to-ico' }, icon('clock', 13)), 'Exclu temporairement') : null),
-      profile(id).status_text ? h('small', { class: 'ellipsis' }, profile(id).status_text) : null));
+      launcherActivityEl(id) || (profile(id).status_text ? h('small', { class: 'ellipsis' }, profile(id).status_text) : null)));
   // Les membres en ligne sont regroupés sous leur rôle le plus haut « affiché séparément »
   const hoisted = rolesOf(sid).filter(r => r.hoist);
   const groups = new Map(hoisted.map(r => [r.id, []]));

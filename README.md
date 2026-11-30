@@ -16,6 +16,7 @@ Messagerie façon Discord pour la suite Ednid Factory : serveurs, salons texte e
 - **Vocal** : salons vocaux et appels privés avec sonnerie, détection de la voix, couper le micro / sourdine, volume par personne (clic droit), suppression du bruit et de l'écho.
 - **Vidéo** : caméra et **partage d'écran** (écran entier ou fenêtre, avec le son du PC), vignette agrandie et plein écran.
 - **Notifications** : messages privés, mentions et appels, badges non lus, sons, réduction dans la zone de notification à la fermeture.
+- **Activité Ednid Factory** : ce que tes amis font dans les logiciels Ednid Factory (« Édite la carte 3 », « Écoute … », « Joue à … ») s'affiche dans la liste d'amis, les messages privés, la liste des membres et la carte de profil, avec un bouton **Rejoindre** pour les jeux qui le permettent et **Profil Ednid Factory**. Nécessite le launcher Ednid Factory et son fichier `supabase/launcher.sql` lancé dans le même projet Supabase ; sinon, rien ne change. Code : `renderer/launcher.js`.
 
 ## Comment ça marche
 
