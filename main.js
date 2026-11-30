@@ -7,6 +7,10 @@ let tray = null;
 let quitting = false;
 let pendingPick = null;
 
+// L'appli s'appelait « Ednid Chat » : on garde le même dossier de données
+// pour que personne ne soit déconnecté ni ne perde ses réglages après le renommage.
+app.setPath('userData', path.join(app.getPath('appData'), 'Ednid Chat'));
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -34,7 +38,7 @@ function createWindow() {
     minHeight: 580,
     backgroundColor: '#1a1b20',
     autoHideMenuBar: true,
-    title: 'Ednid Chat',
+    title: 'Midcord',
     icon: iconPath(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -71,9 +75,9 @@ function createWindow() {
 function createTray() {
   const img = nativeImage.createFromPath(iconPath()).resize({ width: 16, height: 16 });
   tray = new Tray(img);
-  tray.setToolTip('Ednid Chat');
+  tray.setToolTip('Midcord');
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Ouvrir Ednid Chat', click: showWindow },
+    { label: 'Ouvrir Midcord', click: showWindow },
     { type: 'separator' },
     { label: 'Quitter', click: () => { quitting = true; app.quit(); } },
   ]));

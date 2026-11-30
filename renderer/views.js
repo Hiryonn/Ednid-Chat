@@ -1,6 +1,6 @@
 'use strict';
 /* =====================================================================
- *  Ednid Chat — affichage
+ *  Midcord — affichage
  * ===================================================================== */
 
 function avatarEl(userId, size = 32, { status = false, speaking = false, sid = null } = {}) {
@@ -986,7 +986,7 @@ function showCallToast(t, room) {
       tip(h('button', { class: 'round-btn accept', onclick: () => { el.remove(); startDmCall(t.id, false); } }, icon('phone', 22)), 'Rejoindre')));
   document.body.append(el);
   if (settings.notifications && settings.status !== 'dnd' && !document.hasFocus() && 'Notification' in window && Notification.permission === 'granted') {
-    const n = new Notification(`${nameOf(t.other)} t'appelle`, { body: 'Clique pour ouvrir Ednid Chat', silent: true });
+    const n = new Notification(`${nameOf(t.other)} t'appelle`, { body: 'Clique pour ouvrir Midcord', silent: true });
     n.onclick = () => { window.ednid?.show(); go({ kind: 'dm', threadId: t.id }); };
     window.ednid?.flash();
   }

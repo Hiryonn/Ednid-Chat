@@ -1,7 +1,7 @@
 {
   "name": "ednid-chat",
-  "productName": "Ednid Chat",
-  "version": "1.1.0",
+  "productName": "Midcord",
+  "version": "1.1.1",
   "description": "Messagerie façon Discord : serveurs, salons texte et vocaux, messages privés, amis, vidéo et partage d'écran.",
   "main": "main.js",
   "author": "Ednid Factory",
@@ -20,10 +20,24 @@
   },
   "build": {
     "appId": "com.ednidfactory.chat",
-    "productName": "Ednid Chat",
+    "productName": "Midcord",
     "copyright": "© Ednid Factory",
-    "directories": { "buildResources": "build", "output": "dist" },
-    "files": ["main.js", "preload.js", "renderer/**", "assets/**", "!node_modules/**/*"],
-    "win": { "target": ["dir"], "icon": "build/icon.ico" }
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**",
+      "assets/**",
+      "!node_modules/**/*"
+    ],
+    "win": {
+      "target": [
+        "dir"
+      ],
+      "icon": "build/icon.ico"
+    }
   }
 }

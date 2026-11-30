@@ -1,4 +1,6 @@
-# Ednid Chat
+# Midcord
+
+> Anciennement « Ednid Chat ». Le dépôt GitHub garde le nom `Ednid-Chat`.
 
 Messagerie façon Discord pour la suite Ednid Factory : serveurs, salons texte et vocaux, messages privés, amis, vidéo et partage d'écran.
 
@@ -49,7 +51,7 @@ Elles seront intégrées au `.exe` : tes amis n'auront rien à configurer. La cl
 ```bash
 git init
 git add -A
-git commit -m "Ednid Chat 1.0.0"
+git commit -m "Midcord 1.0.0"
 git branch -M main
 git remote add origin https://github.com/Hiryonn/Ednid-Chat.git
 git push -u origin main
@@ -57,11 +59,11 @@ git tag v1.0.0
 git push --tags
 ```
 
-3. GitHub construit `Ednid-Chat-win.zip` (le dossier complet du logiciel) et le publie dans *Releases* (environ 5 minutes, suivi dans l'onglet *Actions*). Le launcher Ednid Factory le propose ensuite dans la boutique.
+3. GitHub construit `Midcord-win.zip` (le dossier complet du logiciel) et le publie dans *Releases* (environ 5 minutes, suivi dans l'onglet *Actions*). Le launcher Ednid Factory le propose ensuite dans la boutique.
 
 ### Publier une mise à jour
 
-Double-clique sur `publier-version.bat`, tape le nouveau numéro (ex. `1.0.1`), puis mets le même numéro pour `ednid-chat` dans `catalog.json` du launcher : tous ceux qui ont Ednid Chat verront le bouton *Mettre à jour*.
+Double-clique sur `publier-version.bat`, tape le nouveau numéro (ex. `1.0.1`), puis mets le même numéro pour `ednid-chat` dans `catalog.json` du launcher : tous ceux qui ont Midcord verront le bouton *Mettre à jour*.
 
 ## Lancer pendant le développement
 

@@ -1,6 +1,6 @@
 'use strict';
 /* =====================================================================
- *  Ednid Chat — fonctionnalités de serveur : permissions, rôles,
+ *  Midcord — fonctionnalités de serveur : permissions, rôles,
  *  catégories, salons privés, modération, invitations
  * ===================================================================== */
 

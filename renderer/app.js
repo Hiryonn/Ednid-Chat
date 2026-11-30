@@ -1,6 +1,6 @@
 'use strict';
 /* =====================================================================
- *  Ednid Chat — cœur de l'appli : connexion, données, temps réel, vocal
+ *  Midcord — cœur de l'appli : connexion, données, temps réel, vocal
  * ===================================================================== */
 
 /* ------------------------------ Réglages ------------------------------ */
@@ -96,7 +96,7 @@ async function boot() {
   } catch (err) {
     console.error(err);
     $('#app').replaceChildren(h('div', { class: 'fatal' },
-      h('h2', null, 'Impossible de charger Ednid Chat'),
+      h('h2', null, 'Impossible de charger Midcord'),
       h('p', null, friendlyError(err)),
       h('p', { class: 'muted' }, 'As-tu bien lancé le fichier supabase/schema.sql dans ton projet Supabase ?'),
       h('div', { class: 'row' },
@@ -138,7 +138,7 @@ function showSetup() {
   };
   $('#app').replaceChildren(h('div', { class: 'auth-wrap' }, h('div', { class: 'auth-card' },
     h('div', { class: 'auth-logo' }, brandMark(56)),
-    h('h1', null, 'Configurer Ednid Chat'),
+    h('h1', null, 'Configurer Midcord'),
     h('p', { class: 'muted' }, 'Indique le projet Supabase qui relie tes amis et toi (Project Settings → API).'),
     h('label', null, 'URL du projet'), url,
     h('label', null, 'Clé « anon public »'), key,
@@ -202,7 +202,7 @@ function showAuth(mode = 'login') {
     h('form', { class: 'auth-card', onsubmit: submit },
       h('div', { class: 'auth-logo' }, brandMark(56)),
       h('h1', null, mode === 'login' ? 'Content de te revoir !' : 'Créer un compte'),
-      h('p', { class: 'muted' }, mode === 'login' ? 'Connecte-toi pour retrouver tes serveurs et tes amis.' : 'Rejoins tes amis sur Ednid Chat.'),
+      h('p', { class: 'muted' }, mode === 'login' ? 'Connecte-toi pour retrouver tes serveurs et tes amis.' : 'Rejoins tes amis sur Midcord.'),
       fields, err, info, btn,
       h('p', { class: 'auth-switch' },
         mode === 'login' ? 'Pas encore de compte ? ' : 'Déjà un compte ? ',

@@ -1,8 +1,8 @@
-# Quand tu publies une version (tag v1.0.0, v1.0.1…), GitHub construit Ednid Chat
-# et publie Ednid-Chat-win.zip dans la Release : le dossier complet du logiciel
-# (le .exe avec toutes ses DLL), que le launcher Ednid Factory décompresse.
-#   https://github.com/Hiryonn/Ednid-Chat/releases/latest/download/Ednid-Chat-win.zip
-name: Release Ednid Chat
+# Quand tu publies une version (tag v1.0.0, v1.0.1…), GitHub construit Midcord
+# et publie Midcord-win.zip dans la Release : le dossier complet du logiciel
+# (Midcord.exe avec toutes ses DLL), que le launcher Ednid Factory décompresse.
+#   https://github.com/Hiryonn/Ednid-Chat/releases/latest/download/Midcord-win.zip
+name: Release Midcord
 
 on:
   push:
@@ -28,14 +28,14 @@ jobs:
 
       - name: Créer le zip du logiciel
         shell: pwsh
-        run: Compress-Archive -Path dist/win-unpacked/* -DestinationPath dist/Ednid-Chat-win.zip -Force
+        run: Compress-Archive -Path dist/win-unpacked/* -DestinationPath dist/Midcord-win.zip -Force
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Ednid-Chat-Windows
-          path: dist/Ednid-Chat-win.zip
+          name: Midcord-Windows
+          path: dist/Midcord-win.zip
 
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/v')
         with:
-          files: dist/Ednid-Chat-win.zip
+          files: dist/Midcord-win.zip

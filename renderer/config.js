@@ -1,4 +1,4 @@
-// Configuration d'Ednid Chat.
+// Configuration de Midcord.
 // Colle ici l'URL et la clé "anon public" de ton projet Supabase
 // (Supabase > Project Settings > API). Elles seront intégrées au .exe :
 // tes amis n'auront rien à configurer.

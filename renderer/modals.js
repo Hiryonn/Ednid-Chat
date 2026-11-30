@@ -1,6 +1,6 @@
 'use strict';
 /* =====================================================================
- *  Ednid Chat — fenêtres, menus, paramètres
+ *  Midcord — fenêtres, menus, paramètres
  * ===================================================================== */
 
 function toast(text, type = 'info', duration = 4500) {
@@ -180,7 +180,7 @@ function openInvite(s) {
   const codeEl = h('input', { class: 'input code', value: s.invite_code, readonly: true });
   const copy = h('button', { class: 'btn', type: 'button', onclick: () => { navigator.clipboard.writeText(codeEl.value); copy.textContent = 'Copié !'; setTimeout(() => { copy.textContent = 'Copier'; }, 1500); } }, 'Copier');
   const body = h('div', { class: 'stack' },
-    h('p', { class: 'muted' }, 'Envoie ce code à tes amis. Dans Ednid Chat, ils cliquent sur « + » puis « Rejoindre un serveur ».'),
+    h('p', { class: 'muted' }, 'Envoie ce code à tes amis. Dans Midcord, ils cliquent sur « + » puis « Rejoindre un serveur ».'),
     h('div', { class: 'copy-row' }, codeEl, copy),
     h('div', { class: 'row' },
       h('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
@@ -357,9 +357,9 @@ function openSettings(startTab = 'profile') {
       h('div', { class: 'set-cat sub' }, 'Appli'),
       item('voice', 'Voix et vidéo'), item('notif', 'Notifications'),
       h('div', { class: 'menu-sep' }),
-      h('button', { type: 'button', class: 'set-item danger', onclick: async () => { if (await confirmModal('Déconnexion', 'Te déconnecter d\'Ednid Chat ?', 'Se déconnecter', true)) logout(); } }, 'Se déconnecter'),
+      h('button', { type: 'button', class: 'set-item danger', onclick: async () => { if (await confirmModal('Déconnexion', 'Te déconnecter de Midcord ?', 'Se déconnecter', true)) logout(); } }, 'Se déconnecter'),
       h('div', { class: 'set-version', id: 'set-version' }));
-    window.ednid?.version().then(v => { const el = document.getElementById('set-version'); if (el) el.textContent = 'Ednid Chat ' + v; });
+    window.ednid?.version().then(v => { const el = document.getElementById('set-version'); if (el) el.textContent = 'Midcord ' + v; });
     if (tab === 'profile') drawProfile();
     if (tab === 'account') drawAccount();
     if (tab === 'servers') drawServerProfiles();
