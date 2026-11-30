@@ -702,3 +702,7 @@ blockquote { margin: 2px 0; padding-left: 10px; border-left: 4px solid var(--bg-
 .server-profile-row { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 8px; background: var(--bg-1); text-align: left; }
 .server-profile-row:hover { background: var(--bg-3); }
 .server-profile-row .server-icon { width: 36px; height: 36px; font-size: 13px; }
+
+/* Recadrage des images (avatar, bannière) */
+.crop-canvas { display: block; border-radius: 10px; background: var(--bg-1); cursor: grab; touch-action: none; user-select: none; }
+.crop-canvas:active { cursor: grabbing; }

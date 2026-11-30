@@ -15,6 +15,7 @@ const settings = Object.assign({
   notifications: true, sounds: true,
   status: 'online',
   volumes: {},
+  outputVolume: 1,
 }, LS.get('settings', {}));
 function saveSettings() { LS.set('settings', settings); Sounds.setEnabled(settings.sounds); }
 Sounds.setEnabled(settings.sounds);
@@ -798,6 +799,7 @@ async function joinVoice({ roomId, serverId = null, channelId = null, threadId =
     audio: audioConstraints(),
     sinkId: settings.speakerId,
     volumes: settings.volumes,
+    outputVolume: settings.outputVolume,
     onChange: onVoiceChange,
   });
   S.voice = { room, roomId, serverId, channelId, threadId, connecting: true, known: new Set([S.me.id]) };
@@ -880,12 +882,16 @@ function toggleDeafen() {
 }
 
 async function toggleCamera() {
-  if (!S.voice || S.voice.connecting) return;
+  if (!S.voice || S.voice.connecting || S.camBusy) return; // un clic à la fois
   const r = S.voice.room;
+  S.camBusy = true;
+  renderAllSoft();
   try {
     await r.setCamera(!r.cam, settings.camId);
   } catch (err) {
     toast('Caméra indisponible : ' + friendlyError(err), 'error');
+  } finally {
+    S.camBusy = false;
   }
   trackPresence();
   renderAllSoft();

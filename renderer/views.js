@@ -249,7 +249,7 @@ function renderVoicePanel() {
         h('small', { class: 'ellipsis' }, voicePlaceName())),
       tip(h('button', { class: 'icon-btn', onclick: () => leaveVoice() }, icon('hangup', 20)), 'Se déconnecter')),
     h('div', { class: 'vp-actions' },
-      tip(h('button', { class: 'vp-btn' + (r.cam ? ' on' : ''), onclick: toggleCamera, disabled: S.voice.connecting }, icon(r.cam ? 'video' : 'videoOff', 18)), r.cam ? 'Couper la caméra' : 'Activer la caméra'),
+      tip(h('button', { class: 'vp-btn' + (r.cam ? ' on' : ''), onclick: toggleCamera, disabled: S.voice.connecting || S.camBusy }, icon(r.cam ? 'video' : 'videoOff', 18)), S.camBusy ? 'Un instant…' : r.cam ? 'Couper la caméra' : 'Activer la caméra'),
       tip(h('button', { class: 'vp-btn' + (r.screen ? ' on' : ''), onclick: toggleScreen, disabled: S.voice.connecting }, icon('screen', 18)), r.screen ? "Arrêter le partage d'écran" : 'Partager ton écran')));
 }
 
@@ -484,7 +484,7 @@ function renderStageControls() {
   bar.replaceChildren(
     tip(h('button', { class: 'round-btn' + (muted ? ' off' : ''), onclick: toggleMute }, icon(muted ? 'micOff' : 'mic', 22)), muted ? 'Réactiver le micro' : 'Couper le micro'),
     tip(h('button', { class: 'round-btn' + (deaf ? ' off' : ''), onclick: toggleDeafen }, icon(deaf ? 'headphonesOff' : 'headphones', 22)), deaf ? 'Réactiver le son' : 'Sourdine'),
-    tip(h('button', { class: 'round-btn' + (r.cam ? ' active' : ''), onclick: toggleCamera, disabled: S.voice.connecting }, icon(r.cam ? 'video' : 'videoOff', 22)), r.cam ? 'Couper la caméra' : 'Activer la caméra'),
+    tip(h('button', { class: 'round-btn' + (r.cam ? ' active' : ''), onclick: toggleCamera, disabled: S.voice.connecting || S.camBusy }, icon(r.cam ? 'video' : 'videoOff', 22)), S.camBusy ? 'Un instant…' : r.cam ? 'Couper la caméra' : 'Activer la caméra'),
     tip(h('button', { class: 'round-btn' + (r.screen ? ' active' : ''), onclick: toggleScreen, disabled: S.voice.connecting }, icon('screen', 22)), r.screen ? 'Arrêter le partage' : "Partager l'écran"),
     tip(h('button', { class: 'round-btn hangup', onclick: () => leaveVoice() }, icon('hangup', 22)), 'Quitter'));
 }

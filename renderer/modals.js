@@ -98,6 +98,107 @@ function menu(items) {
 }
 
 /* ------------------------------ Serveurs ------------------------------ */
+/* Recadrage avant envoi : glisser pour déplacer, molette ou curseur pour zoomer.
+   Renvoie un fichier recadré (WebP), le fichier d'origine (GIF gardé animé) ou null (annulé). */
+function cropImage(file, { aspect = 1, round = false, outW = 512 } = {}) {
+  return new Promise(resolve => {
+    let done = false;
+    const finish = v => { if (!done) { done = true; resolve(v); } };
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onerror = () => { toast("Impossible d'ouvrir cette image.", 'error'); finish(null); };
+    img.onload = () => {
+      const VW = aspect >= 2 ? 480 : 320;
+      const VH = Math.round(VW / aspect);
+      const dpr = window.devicePixelRatio || 1;
+      const canvas = h('canvas', { class: 'crop-canvas', width: VW * dpr, height: VH * dpr, style: { width: VW + 'px', height: VH + 'px' } });
+      const g = canvas.getContext('2d');
+      const iw = img.naturalWidth, ih = img.naturalHeight;
+      const base = Math.max(VW / iw, VH / ih); // l'image couvre tout le cadre
+      let zoom = 1, x = 0, y = 0;
+      const scale = () => base * zoom;
+      const clamp = () => {
+        const s = scale();
+        x = Math.min(0, Math.max(VW - iw * s, x));
+        y = Math.min(0, Math.max(VH - ih * s, y));
+      };
+      const draw = () => {
+        const s = scale();
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        g.clearRect(0, 0, VW, VH);
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(img, x, y, iw * s, ih * s);
+        if (round) { // le rond tel qu'il sera affiché
+          g.fillStyle = 'rgba(0,0,0,.55)';
+          g.beginPath();
+          g.rect(0, 0, VW, VH);
+          g.arc(VW / 2, VH / 2, Math.min(VW, VH) / 2 - 1, 0, Math.PI * 2, true);
+          g.fill('evenodd');
+        }
+      };
+      const setZoom = (z, cx = VW / 2, cy = VH / 2) => {
+        const before = scale();
+        zoom = Math.max(1, Math.min(5, z));
+        const k = scale() / before;
+        x = cx - (cx - x) * k;
+        y = cy - (cy - y) * k;
+        clamp();
+        draw();
+        range.value = String(Math.round(zoom * 100));
+      };
+      // position de départ : centré
+      x = (VW - iw * base) / 2;
+      y = (VH - ih * base) / 2;
+      const range = h('input', { type: 'range', min: 100, max: 500, value: 100, style: { flex: 1 } });
+      range.addEventListener('input', () => setZoom(Number(range.value) / 100));
+      let drag = null;
+      canvas.addEventListener('pointerdown', e => { drag = { px: e.clientX, py: e.clientY, x, y }; canvas.setPointerCapture(e.pointerId); });
+      canvas.addEventListener('pointermove', e => {
+        if (!drag) return;
+        x = drag.x + e.clientX - drag.px;
+        y = drag.y + e.clientY - drag.py;
+        clamp();
+        draw();
+      });
+      canvas.addEventListener('pointerup', () => { drag = null; });
+      canvas.addEventListener('wheel', e => {
+        e.preventDefault();
+        const r = canvas.getBoundingClientRect();
+        setZoom(zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientX - r.left, e.clientY - r.top);
+      }, { passive: false });
+      draw();
+
+      const exportCrop = () => new Promise(res => {
+        const s = scale();
+        const outH = Math.round(outW / aspect);
+        const c = document.createElement('canvas');
+        c.width = outW;
+        c.height = outH;
+        const cg = c.getContext('2d');
+        cg.imageSmoothingQuality = 'high';
+        cg.drawImage(img, -x / s, -y / s, VW / s, VH / s, 0, 0, outW, outH);
+        c.toBlob(b => res(b ? new File([b], (file.name || 'image').replace(/\.[^.]+$/, '') + '.webp', { type: 'image/webp' }) : null), 'image/webp', 0.9);
+      });
+
+      const isGif = file.type === 'image/gif';
+      const actions = [{ label: 'Annuler', kind: 'ghost', onClick: () => finish(null) }];
+      if (isGif) actions.push({ label: "Garder l'original (animé)", kind: 'ghost', onClick: () => finish(file) });
+      actions.push({ label: 'Valider', submit: true, onClick: async () => finish(await exportCrop()) });
+      openModal({
+        title: round ? 'Recadrer la photo de profil' : 'Recadrer la bannière',
+        subtitle: 'Fais glisser l’image pour la placer, et zoome avec la molette ou le curseur.',
+        cls: aspect >= 2 ? '' : 'small',
+        body: h('div', { class: 'stack center' }, canvas,
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px', width: VW + 'px' } }, icon('image', 16), range, icon('image', 22)),
+          isGif ? h('p', { class: 'muted small' }, 'Un GIF recadré devient une image fixe.') : null),
+        actions,
+        onClose: () => { URL.revokeObjectURL(url); finish(null); },
+      });
+    };
+    img.src = url;
+  });
+}
+
 function imagePicker(initialUrl, label, variant = '') {
   let file = null;
   let removed = false;
@@ -105,9 +206,17 @@ function imagePicker(initialUrl, label, variant = '') {
   if (initialUrl) preview.style.backgroundImage = `url("${initialUrl}")`;
   preview.append(h('span', null, label || 'Image'));
   const input = h('input', { type: 'file', accept: 'image/*', hidden: true });
-  input.addEventListener('change', () => {
-    file = input.files[0] || null;
-    if (file) { removed = false; preview.style.backgroundImage = `url("${URL.createObjectURL(file)}")`; preview.classList.add('has'); }
+  input.addEventListener('change', async () => {
+    const picked = input.files[0] || null;
+    input.value = ''; // permet de rechoisir la même image
+    if (!picked) return;
+    const opts = variant === 'banner' ? { aspect: 3, outW: 1200 } : { aspect: 1, round: label === 'Avatar', outW: 512 };
+    const cropped = await cropImage(picked, opts);
+    if (!cropped) return;
+    file = cropped;
+    removed = false;
+    preview.style.backgroundImage = `url("${URL.createObjectURL(file)}")`;
+    preview.classList.add('has');
   });
   preview.addEventListener('click', () => input.click());
   const remove = variant === 'banner' ? h('button', { type: 'button', class: 'link-btn small', onclick: () => {
@@ -270,7 +379,7 @@ function openStatusMenu(anchor) {
 function openVolumeMenu(userId, x, y) {
   const cur = Math.round(((settings.volumes || {})[userId] ?? 1) * 100);
   const val = h('span', null, cur + ' %');
-  const range = h('input', { type: 'range', min: 0, max: 100, value: cur });
+  const range = h('input', { type: 'range', min: 0, max: 200, step: 5, value: cur });
   range.addEventListener('input', () => {
     const v = Number(range.value) / 100;
     val.textContent = range.value + ' %';
@@ -509,6 +618,20 @@ function openSettings(startTab = 'profile') {
     sel.addEventListener('change', () => onChange(sel.value));
     return sel;
   };
+  // Volume général des voix des autres (0 à 200 %)
+  const outputVolumeRow = () => {
+    const cur = Math.round((settings.outputVolume ?? 1) * 100);
+    const val = h('span', { class: 'muted' }, cur + ' %');
+    const range = h('input', { type: 'range', min: 0, max: 200, step: 5, value: cur, style: { flex: 1 } });
+    range.addEventListener('input', () => {
+      settings.outputVolume = Number(range.value) / 100;
+      val.textContent = range.value + ' %';
+      saveSettings();
+      S.voice?.room.setOutputVolume(settings.outputVolume);
+    });
+    return h('div', { class: 'stack' }, h('label', null, 'Volume des autres (tout le monde)'),
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: '12px' } }, range, val));
+  };
   const toggle = (label, desc, key, after) => h('label', { class: 'toggle-row' },
     h('div', null, h('strong', null, label), desc ? h('small', null, desc) : null),
     h('input', { type: 'checkbox', class: 'switch', checked: !!settings[key], onchange: e => { settings[key] = e.target.checked; saveSettings(); after?.(); } }));
@@ -563,6 +686,7 @@ function openSettings(startTab = 'profile') {
           select('audioinput', settings.micId, v => { settings.micId = v; saveSettings(); applyAudio(); }, devices)),
         h('div', { class: 'stack' }, h('label', null, 'Périphérique de sortie'),
           select('audiooutput', settings.speakerId, v => { settings.speakerId = v; saveSettings(); S.voice?.room.setOutput(v); }, devices))),
+      outputVolumeRow(),
       h('label', null, 'Test du micro — parle pour voir la barre bouger'), meterBar,
       h('h3', null, 'Traitement de la voix'),
       toggle('Suppression du bruit', 'Retire les bruits de fond (clavier, ventilateur…)', 'noiseSuppression', applyAudio),
@@ -571,7 +695,7 @@ function openSettings(startTab = 'profile') {
       h('h3', null, 'Vidéo'),
       h('div', { class: 'stack' }, h('label', null, 'Caméra'), select('videoinput', settings.camId, v => { settings.camId = v; saveSettings(); }, devices)),
       camBox, h('div', null, camBtn),
-      h('p', { class: 'muted small' }, 'Raccourcis : Ctrl+Maj+M couper le micro, Ctrl+Maj+D sourdine. Clic droit sur quelqu\'un dans un appel pour régler son volume.'));
+      h('p', { class: 'muted small' }, 'Raccourcis : Ctrl+Maj+M couper le micro, Ctrl+Maj+D sourdine. Clic droit sur quelqu\'un dans un appel pour régler son volume (jusqu\'à 200 %).'));
     startTest();
   };
 

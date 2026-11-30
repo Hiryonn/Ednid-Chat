@@ -8,7 +8,7 @@
  * personnes changent leur flux en même temps.
  */
 class VoiceRoom {
-  constructor({ sb, roomId, userId, iceServers, audio, sinkId, volumes, onChange }) {
+  constructor({ sb, roomId, userId, iceServers, audio, sinkId, volumes, outputVolume, onChange }) {
     this.sb = sb;
     this.roomId = roomId;
     this.userId = userId;
@@ -16,6 +16,10 @@ class VoiceRoom {
     this.audioConstraints = audio || {};
     this.sinkId = sinkId || '';
     this.volumes = volumes || {};
+    this.outVolume = typeof outputVolume === 'number' ? outputVolume : 1; // volume général des voix (0 à 2)
+    this.out = null;     // AudioContext de lecture des voix (créé au premier son)
+    this.camCarrier = null; // flux envoyé aux autres pour la caméra (garde le même identifiant)
+    this._camBusy = false;
     this.onChange = onChange || (() => {});
 
     this.peers = new Map();      // userId -> pair
@@ -68,7 +72,7 @@ class VoiceRoom {
     if (!this.ch || this.closed) return;
     const streams = {};
     if (this.mic) streams[this.mic.id] = 'mic';
-    if (this.cam) streams[this.cam.id] = 'camera';
+    if (this.cam && this.camCarrier) streams[this.camCarrier.id] = 'camera';
     if (this.screen) streams[this.screen.id] = 'screen';
     return this.ch.track({
       user: this.userId,
@@ -81,7 +85,7 @@ class VoiceRoom {
 
   /* ------------------------------ Pairs ---------------------------------- */
   localStreams() {
-    return [this.mic, this.cam, this.screen].filter(s => s && s.getTracks().length);
+    return [this.mic, this.cam ? this.camCarrier : null, this.screen].filter(s => s && s.getTracks().length);
   }
 
   syncPeers() {
@@ -122,7 +126,9 @@ class VoiceRoom {
     let hasTracks = false;
     for (const stream of this.localStreams()) {
       for (const track of stream.getTracks()) {
-        peer.senders.set(track.id, pc.addTrack(track, stream));
+        const sender = pc.addTrack(track, stream);
+        peer.senders.set(track.id, sender);
+        if (stream === this.camCarrier) peer.camSender = sender;
         hasTracks = true;
       }
     }
@@ -209,43 +215,73 @@ class VoiceRoom {
   }
 
   /* ------------------------------ Audio ---------------------------------- */
+  // Les voix passent par Web Audio : un gain par personne (0 à 200 %), un volume
+  // général, puis un limiteur pour éviter la saturation quand on monte le son.
+  outCtx() {
+    if (!this.out) {
+      this.out = new AudioContext({ latencyHint: 'interactive' });
+      this.master = this.out.createGain();
+      this.master.gain.value = this.deafened ? 0 : this.outVolume;
+      const limiter = this.out.createDynamicsCompressor();
+      limiter.threshold.value = -2;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.15;
+      this.master.connect(limiter).connect(this.out.destination);
+      if (this.sinkId && this.out.setSinkId) this.out.setSinkId(this.sinkId).catch(() => {});
+    }
+    if (this.out.state === 'suspended') this.out.resume().catch(() => {});
+    return this.out;
+  }
+
   attachAudio(peer, stream) {
     if (peer.audioEls.has(stream.id)) return;
+    // Élément muet : Chromium ne fait circuler le son d'un flux distant que s'il est « lu ».
     const el = new Audio();
-    el.autoplay = true;
+    el.muted = true;
     el.srcObject = stream;
-    el.muted = this.deafened;
-    el.volume = this.volumeOf(peer.id);
-    if (this.sinkId && el.setSinkId) el.setSinkId(this.sinkId).catch(() => {});
     document.getElementById('audio-sink').append(el);
     el.play().catch(() => {});
-    peer.audioEls.set(stream.id, el);
+    const ctx = this.outCtx();
+    const src = ctx.createMediaStreamSource(stream);
+    const gain = ctx.createGain();
+    gain.gain.value = this.volumeOf(peer.id);
+    src.connect(gain).connect(this.master);
+    peer.audioEls.set(stream.id, { el, src, gain });
     this.watchLevel(`${peer.id}|${stream.id}`, stream);
   }
 
   detachAudio(peer, streamId) {
-    const el = peer.audioEls.get(streamId);
-    if (el) { el.srcObject = null; el.remove(); }
+    const a = peer.audioEls.get(streamId);
+    if (a) {
+      try { a.src.disconnect(); a.gain.disconnect(); } catch { /* */ }
+      a.el.srcObject = null;
+      a.el.remove();
+    }
     peer.audioEls.delete(streamId);
     this.analysers.delete(`${peer.id}|${streamId}`);
   }
 
   volumeOf(id) {
     const v = this.volumes[id];
-    return typeof v === 'number' ? Math.max(0, Math.min(1, v)) : 1;
+    return typeof v === 'number' ? Math.max(0, Math.min(2, v)) : 1;
   }
 
   setUserVolume(id, v) {
     this.volumes[id] = v;
     const peer = this.peers.get(id);
-    if (peer) for (const el of peer.audioEls.values()) el.volume = this.volumeOf(id);
+    if (peer && this.out) for (const a of peer.audioEls.values()) a.gain.gain.setTargetAtTime(this.volumeOf(id), this.out.currentTime, 0.02);
+  }
+
+  setOutputVolume(v) {
+    this.outVolume = Math.max(0, Math.min(2, v));
+    this.applyDeafen();
   }
 
   setOutput(sinkId) {
     this.sinkId = sinkId;
-    for (const peer of this.peers.values()) {
-      for (const el of peer.audioEls.values()) if (el.setSinkId) el.setSinkId(sinkId || '').catch(() => {});
-    }
+    if (this.out && this.out.setSinkId) this.out.setSinkId(sinkId || '').catch(() => {});
   }
 
   watchLevel(key, stream) {
@@ -323,7 +359,7 @@ class VoiceRoom {
   }
 
   applyDeafen() {
-    for (const peer of this.peers.values()) for (const el of peer.audioEls.values()) el.muted = this.deafened;
+    if (this.master) this.master.gain.setTargetAtTime(this.deafened ? 0 : this.outVolume, this.out.currentTime, 0.02);
   }
 
   /* Change de micro ou de réglages sans couper l'appel */
@@ -377,20 +413,43 @@ class VoiceRoom {
     for (const t of stream.getTracks()) t.stop();
   }
 
+  // Caméra : la première fois, la piste est ajoutée à chaque connexion ; ensuite on
+  // remplace seulement la piste (replaceTrack), sans renégocier : marche/arrêt instantanés.
   async setCamera(on, deviceId) {
-    if (on && !this.cam) {
-      const video = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
-      if (deviceId) video.deviceId = { exact: deviceId };
-      this.cam = await navigator.mediaDevices.getUserMedia({ video, audio: false });
-      await this.publish();
-      this.addLocal(this.cam);
-    } else if (!on && this.cam) {
-      const cam = this.cam;
-      this.cam = null;
-      this.removeLocal(cam);
+    if (this._camBusy) return;
+    this._camBusy = true;
+    try {
+      if (on && !this.cam) {
+        const video = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+        if (deviceId) video.deviceId = { exact: deviceId };
+        const track = (await navigator.mediaDevices.getUserMedia({ video, audio: false })).getVideoTracks()[0];
+        if (this.closed) { track.stop(); return; }
+        if (!this.camCarrier) this.camCarrier = new MediaStream();
+        for (const t of this.camCarrier.getTracks()) this.camCarrier.removeTrack(t);
+        this.camCarrier.addTrack(track);
+        this.cam = new MediaStream([track]); // aperçu local
+        this.emit();
+        this.publish();
+        for (const peer of this.peers.values()) {
+          if (peer.camSender) {
+            peer.camSender.replaceTrack(track).catch(err => console.warn('Caméra', err));
+          } else {
+            peer.camSender = peer.pc.addTrack(track, this.camCarrier);
+            peer.senders.set(track.id, peer.camSender);
+          }
+        }
+      } else if (!on && this.cam) {
+        const tracks = this.cam.getTracks();
+        this.cam = null;
+        this.emit();
+        this.publish();
+        for (const peer of this.peers.values()) peer.camSender?.replaceTrack(null).catch(() => {});
+        for (const t of tracks) { t.stop(); this.camCarrier?.removeTrack(t); }
+      }
+    } finally {
+      this._camBusy = false;
+      this.emit();
     }
-    this.publish();
-    this.emit();
   }
 
   async setScreen(on, withAudio = true) {
@@ -451,6 +510,8 @@ class VoiceRoom {
         for (const [sid, stream] of peer.streams) {
           const live = stream.getVideoTracks().some(t => t.readyState === 'live' && !t.muted);
           if (!live) continue;
+          // Flux qui n'est plus annoncé (caméra coupée) : on ne l'affiche plus, sans attendre
+          if (info.streams && !info.streams[sid]) continue;
           const kind = info.streams?.[sid] || 'camera';
           if (kind === 'screen') screen = stream;
           else if (kind === 'camera') camera = stream;
@@ -484,6 +545,7 @@ class VoiceRoom {
     for (const id of [...this.peers.keys()]) this.closePeer(id);
     for (const s of [this.mic, this.cam, this.screen]) s?.getTracks().forEach(t => t.stop());
     this.analysers.clear();
+    if (this.out) this.out.close().catch(() => {});
     try { await this.ch?.untrack(); } catch { /* */ }
     if (this.ch) this.sb.removeChannel(this.ch);
   }
