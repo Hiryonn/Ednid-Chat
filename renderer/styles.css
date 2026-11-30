@@ -130,7 +130,7 @@ label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spa
 .rail-item:hover .server-icon.add { background: var(--green); color: #fff; }
 .rail-sep { width: 32px; height: 2px; background: var(--bg-4); border-radius: 2px; flex-shrink: 0; }
 .voice-badge {
-  position: absolute; right: 10px; bottom: -2px; width: 20px; height: 20px; border-radius: 50%;
+  position: absolute; right: -2px; top: -2px; width: 20px; height: 20px; border-radius: 50%;
   background: var(--green); color: #fff; display: flex; align-items: center; justify-content: center;
   border: 3px solid var(--bg-0);
 }
@@ -892,3 +892,61 @@ small.la-friend { font-size: 12px; }
 .audit-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; background: var(--bg-1); font-size: 14px; }
 .audit-ico { width: 30px; height: 30px; border-radius: 50%; background: var(--bg-3); display: flex; align-items: center; justify-content: center; color: var(--text-2); flex-shrink: 0; }
 .audit-ico.warn { color: var(--red); background: rgba(240, 70, 74, .12); }
+
+/* =====================================================================
+   Version 1.3.1 : mise en forme, suggestions, spoilers, profil complet
+   ===================================================================== */
+/* Mise en forme façon Discord */
+.md-h1, .md-h2, .md-h3 { font-weight: 800; line-height: 1.3; margin: 6px 0 2px; color: var(--text); }
+.md-h1 { font-size: 24px; } .md-h2 { font-size: 20px; } .md-h3 { font-size: 17px; }
+.md-sub { font-size: 12px; color: var(--muted); }
+.md-li { position: relative; padding-left: 18px; }
+.md-li::before { content: '•'; position: absolute; left: 4px; color: var(--text-2); }
+.md-li.num::before { content: attr(data-n); left: 0; font-size: 13px; }
+.chan-mention { cursor: pointer; }
+.chan-mention:hover, .mention[data-username]:hover { background: rgba(124, 92, 255, .4); color: #fff; }
+.mention[data-username] { cursor: pointer; }
+.chan-mention.unknown { cursor: default; opacity: .7; }
+
+/* Barre de mise en forme (apparaît quand du texte est sélectionné) */
+.composer-box { position: relative; }
+.fmt-bar { position: absolute; left: 50px; top: -44px; display: flex; gap: 2px; padding: 4px; background: var(--bg-0); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); z-index: 5; }
+.fmt-bar button { min-width: 30px; height: 28px; border-radius: 6px; color: var(--text-2); font-weight: 700; font-size: 13px; padding: 0 6px; }
+.fmt-bar button:hover { background: var(--bg-3); color: var(--text); }
+.fmt-italic { font-style: italic; } .fmt-underline { text-decoration: underline; } .fmt-strike { text-decoration: line-through; }
+.fmt-code, .fmt-block { font-family: Consolas, monospace; }
+
+/* Suggestions @ # : */
+.composer { position: relative; }
+.ac-pop { position: absolute; left: 16px; right: 16px; bottom: calc(100% - 4px); background: var(--bg-0); border: 1px solid var(--line); border-radius: 10px; padding: 6px; box-shadow: 0 -8px 30px rgba(0, 0, 0, .45); z-index: 6; display: flex; flex-direction: column; gap: 1px; max-height: 320px; overflow-y: auto; }
+.ac-title { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--muted); padding: 4px 8px 6px; }
+.ac-item { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 6px; text-align: left; color: var(--text); }
+.ac-item.active { background: var(--bg-3); }
+.ac-item .muted { margin-left: auto; }
+.ac-ico { width: 24px; height: 24px; border-radius: 50%; background: var(--bg-4); display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.ac-emoji { width: 24px; height: 24px; object-fit: contain; }
+
+/* Fichiers en spoiler */
+.att-spoiler { position: relative; border-radius: 8px; overflow: hidden; cursor: pointer; width: fit-content; }
+.att-spoiler:not(.shown) > :first-child { filter: blur(44px); pointer-events: none; }
+.att-spoiler-tag { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: rgba(0, 0, 0, .75); color: #fff; font-weight: 800; font-size: 13px; letter-spacing: .06em; padding: 6px 12px; border-radius: 999px; pointer-events: none; }
+.att-spoiler.shown .att-spoiler-tag { display: none; }
+.pending-file { position: relative; }
+.pending-file.spoiler img { filter: blur(10px); }
+.spoiler-btn { position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; border-radius: 6px; background: rgba(0, 0, 0, .65); color: #fff; font-size: 13px; }
+.spoiler-btn.on { background: var(--accent); }
+
+/* Profil Midcord complet */
+.clickable { cursor: pointer; }
+h3.clickable:hover { text-decoration: underline; }
+.modal.full-profile { width: 600px; background: transparent; box-shadow: none; }
+.modal.full-profile .modal-body { padding: 0; }
+.modal.full-profile .modal-x { z-index: 3; background: rgba(0, 0, 0, .45); color: #fff; }
+.profile-card.full { width: 100%; }
+.profile-card.full .pc-banner { height: 160px; }
+.fp-top { display: flex; align-items: flex-end; justify-content: space-between; padding-right: 16px; }
+.profile-card.full .pc-avatar { margin-top: -62px; }
+.fp-actions { padding-bottom: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.fp-friend { display: inline-flex; align-items: center; gap: 4px; color: var(--green); font-weight: 700; font-size: 13px; }
+.profile-card.full .pc-body h2 { margin: 0; font-size: 22px; }
+.fp-pane { display: flex; flex-direction: column; gap: 6px; min-height: 140px; max-height: 300px; overflow-y: auto; padding-top: 6px; }

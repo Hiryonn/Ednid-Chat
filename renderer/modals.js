@@ -354,6 +354,7 @@ function openProfileCard(userId, anchor) {
     } }, icon('users', 16), 'Ajouter'));
     else if (f.status === 'pending' && f.addressee === S.me.id) actions.append(h('button', { class: 'btn small green', onclick: () => { popoverClose?.(); acceptFriend(f); } }, 'Accepter la demande'));
   }
+  actions.append(h('button', { class: 'btn small ghost', onclick: () => openFullProfile(userId) }, icon('users', 16), 'Voir le profil'));
   if (window.ednid && window.ednid.openLauncher && !LA.unavailable) {
     actions.append(h('button', { class: 'btn small ghost', title: 'Ouvrir son profil dans le launcher Ednid Factory', onclick: () => { popoverClose?.(); openLauncherLink('profile', userId); } }, 'Profil Ednid Factory'));
   }
@@ -373,9 +374,9 @@ function openProfileCard(userId, anchor) {
   const to = sid ? timedOutUntil(sid, userId) : null;
   const card = applyProfileTheme(h('div', { class: 'profile-card' },
     h('div', { class: 'pc-banner', style: bannerStyle(p, userId) }),
-    h('div', { class: 'pc-avatar' }, avatarEl(userId, 80, { status: true, sid })),
+    h('div', { class: 'pc-avatar clickable', onclick: () => openFullProfile(userId), title: 'Voir le profil' }, avatarEl(userId, 80, { status: true, sid })),
     h('div', { class: 'pc-body' },
-      applyNameStyle(h('h3', null, nick || nameOf(userId)), p.name_style),
+      applyNameStyle(h('h3', { class: 'clickable', onclick: () => openFullProfile(userId), title: 'Voir le profil' }, nick || nameOf(userId)), p.name_style),
       h('div', { class: 'muted' }, '@' + p.username, p.pronouns ? h('span', null, ' · ' + p.pronouns) : null),
       nick ? h('div', { class: 'muted small' }, 'Nom habituel : ' + nameOf(userId)) : null,
       p.status_text ? h('p', { class: 'pc-status' }, p.status_text) : null,

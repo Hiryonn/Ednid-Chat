@@ -53,7 +53,7 @@ const S = {
   lastChannel: LS.get('lastChannel', {}),
   messages: new Map(),      // clé -> { list, loaded, hasMore, loading }
   unread: new Set(),
-  mentions: new Set(),
+  mentions: new Map(),       // clé -> nombre de mentions non lues
   presence: new Map(),      // userId -> meta
   voice: null,
   selfMuted: false,
@@ -554,7 +554,11 @@ async function sendMessage(key, content, files, replyTo, extra = {}) {
     if (files && files.length) {
       const t = toast(`Envoi de ${files.length} fichier${files.length > 1 ? 's' : ''}…`, 'info', 0);
       try {
-        for (const f of files) msg.attachments.push(await uploadFile(f));
+        for (const f of files) {
+          const a = await uploadFile(f);
+          if (f.spoiler) a.spoiler = true;
+          msg.attachments.push(a);
+        }
       } finally {
         t.remove();
       }
@@ -691,10 +695,10 @@ function notifyIncoming(m, key) {
   const mention = !isDm && mentionsMe(m);
   if (!viewing) {
     S.unread.add(key);
-    if (isDm || mention) S.mentions.add(key);
+    if (isDm || mention) S.mentions.set(key, (S.mentions.get(key) || 0) + 1);
     if (m.post_id && m.channel_id) {
       S.unread.add('c:' + m.channel_id);
-      if (mention) S.mentions.add('c:' + m.channel_id);
+      if (mention) S.mentions.set('c:' + m.channel_id, (S.mentions.get('c:' + m.channel_id) || 0) + 1);
     }
   }
   if (viewing || settings.status === 'dnd') return;
@@ -708,7 +712,7 @@ function notifyIncoming(m, key) {
       const s = c && serverById(c.server_id);
       if (c && s) title += ` (#${c.name}, ${s.name})`;
     }
-    const body = (m.content || '').replace(/<a?:([a-zA-Z0-9_]{2,32}):[0-9a-f-]{36}>/g, ':$1:').slice(0, 180) || (m.sticker ? 'Sticker' : m.attachments?.length ? '📎 Fichier joint' : '');
+    const body = channelPlain(m.content || '').replace(/<a?:([a-zA-Z0-9_]{2,32}):[0-9a-f-]{36}>/g, ':$1:').slice(0, 180) || (m.sticker ? 'Sticker' : m.attachments?.length ? '📎 Fichier joint' : '');
     const n = new Notification(title, { body, silent: true, icon: profile(m.author_id).avatar_url || undefined });
     n.onclick = () => {
       window.ednid?.show();

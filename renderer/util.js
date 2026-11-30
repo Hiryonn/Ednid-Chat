@@ -48,6 +48,16 @@ function renderMarkdown(text, mentionNames) {
     inline.push(`<code class="md-code">${esc(code)}</code>`);
     return `\u0000I${inline.length - 1}\u0000`;
   });
+  // Salons <#id> (voir composer.js)
+  src = src.replace(/<#([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/g, (_, id) => {
+    inline.push(typeof channelMentionHtml === 'function' ? channelMentionHtml(id) : '#salon');
+    return `\u0000I${inline.length - 1}\u0000`;
+  });
+  // Liens masqués [texte](https://…)
+  src = src.replace(/\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+    inline.push(`<a href="${esc(url)}" target="_blank" rel="noreferrer" title="${esc(url)}">${esc(label)}</a>`);
+    return `\u0000I${inline.length - 1}\u0000`;
+  });
   // Émojis de serveur <:nom:id> (voir expressions.js)
   src = src.replace(/<(a?):([a-zA-Z0-9_]{2,32}):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/g, (_, a, name, id) => {
     inline.push(typeof customEmojiHtml === 'function' ? customEmojiHtml(a, name, id) : `:${esc(name)}:`);
@@ -68,8 +78,22 @@ function renderMarkdown(text, mentionNames) {
     }
     return m;
   });
-  out = out.split('\n').map(line => line.startsWith('&gt; ') ? `<blockquote>${line.slice(5)}</blockquote>` : line).join('\n');
-  out = out.replace(/\n/g, '<br>').replace(/<\/blockquote><br>/g, '</blockquote>');
+  // Lignes : titres (# ## ###), petit texte (-#), listes (- * 1.), citations (> et >>>)
+  const lines = out.split('\n');
+  const res = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let m;
+    if (line.startsWith('&gt;&gt;&gt; ')) { res.push(`<blockquote>${[line.slice(13), ...lines.slice(i + 1)].join('<br>')}</blockquote>`); break; }
+    if (line.startsWith('&gt; ')) res.push(`<blockquote>${line.slice(5)}</blockquote>`);
+    else if ((m = /^(#{1,3}) (.+)$/.exec(line))) res.push(`<div class="md-h${m[1].length}">${m[2]}</div>`);
+    else if ((m = /^-# (.+)$/.exec(line))) res.push(`<div class="md-sub">${m[1]}</div>`);
+    else if ((m = /^(\s*)[-*] (.+)$/.exec(line))) res.push(`<div class="md-li" style="margin-left:${Math.min(4, Math.floor(m[1].length / 2)) * 16}px">${m[2]}</div>`);
+    else if ((m = /^(\s*)(\d{1,3})\. (.+)$/.exec(line))) res.push(`<div class="md-li num" data-n="${m[2]}." style="margin-left:${Math.min(4, Math.floor(m[1].length / 2)) * 16}px">${m[3]}</div>`);
+    else res.push(line);
+  }
+  out = res.join('\n');
+  out = out.replace(/\n/g, '<br>').replace(/(<\/(?:blockquote|div)>)<br>/g, '$1');
   out = out.replace(/\u0000I(\d+)\u0000/g, (_, i) => inline[i]);
   out = out.replace(/\u0000B(\d+)\u0000/g, (_, i) => blocks[i]);
   return out;

@@ -231,7 +231,7 @@ function openNewPost(c) {
       const now = new Date().toISOString();
       S.postById.set(post.id, { ...post, pinned: false, locked: false, message_count: 0, created_at: now, last_message_at: now });
       go({ kind: 'server', serverId: c.server_id, channelId: c.id, postId: post.id });
-      await sendMessage('p:' + post.id, convertShortcodes(text, c.server_id), files, null);
+      await sendMessage('p:' + post.id, convertChannelMentions(convertShortcodes(text, c.server_id), c.server_id), files, null);
       loadPosts(c.id);
     } }],
   });
