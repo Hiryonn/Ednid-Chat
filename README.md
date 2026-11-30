@@ -63,7 +63,7 @@ git push --tags
 
 ### Publier une mise à jour
 
-Double-clique sur `publier-version.bat`, tape le nouveau numéro (ex. `1.0.1`), puis mets le même numéro pour `ednid-chat` dans `catalog.json` du launcher : tous ceux qui ont Midcord verront le bouton *Mettre à jour*.
+Double-clique sur `publier-logiciel.bat` : il demande le type de version et ce qui change, envoie le tag sur GitHub, attend que le zip soit dans la Release, puis met à jour le catalogue du launcher (version, lien, empreinte SHA-256). Le dossier `ednid-factory` doit être à côté de celui-ci. Tous ceux qui ont Midcord verront ensuite le bouton *Mettre à jour*.
 
 ## Lancer pendant le développement
 
