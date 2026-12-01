@@ -1128,3 +1128,6 @@ h3.clickable:hover { text-decoration: underline; }
 .menu-item:hover small { color: rgba(255,255,255,.8); }
 .thread-parent { margin-top: 12px; border-radius: 10px; background: var(--bg-2); border: 1px solid var(--line); padding: 4px 0; }
 .thread-parent .thread-chip, .thread-parent .msg-actions { display: none !important; }
+/* Mode jeu */
+.gm-badge { margin-right: 6px; padding: 1px 6px; border-radius: 999px; background: rgba(35, 165, 90, .18); color: var(--green); font-size: 11px; font-weight: 700; white-space: nowrap; }
+body.game-mode *, body.game-mode *::before, body.game-mode *::after { animation-duration: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; }

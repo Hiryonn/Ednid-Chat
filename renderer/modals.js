@@ -746,6 +746,9 @@ function openSettings(startTab = 'profile') {
   };
 
   const drawVoice = async () => {
+    const gmWrap = h('div');
+    const drawGm = () => gmWrap.replaceChildren(gameModeSettingsBlock(drawGm));
+    drawGm();
     const pttWrap = h('div');
     const drawPtt = () => pttWrap.replaceChildren(pttSettingsBlock(drawPtt));
     drawPtt();
@@ -777,6 +780,8 @@ function openSettings(startTab = 'profile') {
           select('audiooutput', settings.speakerId, v => { settings.speakerId = v; saveSettings(); S.voice?.room.setOutput(v); }, devices))),
       outputVolumeRow(),
       h('label', null, 'Test du micro — parle pour voir la barre bouger'), meterBar,
+      h('h3', null, 'Mode jeu'),
+      gmWrap,
       h('h3', null, 'Mode d’entrée'),
       pttWrap,
       h('h3', null, 'Traitement de la voix'),

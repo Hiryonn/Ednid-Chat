@@ -15,6 +15,7 @@ const settings = Object.assign({
   denoise: true, denoiseStrength: 0.5,
   font: '', fontSize: 15, localMutes: {},
   notifications: true, sounds: true,
+  gameMode: 'auto', gameLightDenoise: true, gameExes: [],
   inputMode: 'voice', pttKey: null, pttDelay: 200, soundboard: true, soundboardVolume: 0.7, linkPreviews: true,
   status: 'online',
   volumes: {},
@@ -23,11 +24,13 @@ const settings = Object.assign({
 function saveSettings() { LS.set('settings', settings); Sounds.setEnabled(settings.sounds); }
 Sounds.setEnabled(settings.sounds);
 
-function denoiseOptions() { return { on: !!settings.denoise, strength: Number(settings.denoiseStrength ?? 0.5) }; }
+// Mode jeu (gamemode.js) : la suppression de bruit de Chromium, plus légère, remplace celle de Midcord
+const gameLight = () => typeof GM !== 'undefined' && GM.active && settings.gameLightDenoise !== false;
+function denoiseOptions() { return { on: !!settings.denoise && !gameLight(), strength: Number(settings.denoiseStrength ?? 0.5) }; }
 function audioConstraints() {
   const a = {
     echoCancellation: settings.echoCancellation,
-    noiseSuppression: settings.noiseSuppression,
+    noiseSuppression: settings.noiseSuppression || (gameLight() && !!settings.denoise),
     autoGainControl: settings.autoGain,
   };
   if (settings.micId) a.deviceId = { exact: settings.micId };
@@ -242,7 +245,8 @@ async function startApp(session) {
   subscribeDb();
   startPresence();
   startLauncherActivity().catch(() => {}); // activité Ednid Factory des amis (renderer/launcher.js)
-  bmInit().catch(err => console.warn('Better Midcord', err)); // thèmes et plugins (renderer/better.js)
+  bmInit().catch(err => console.warn('Better Midcord', err));
+  initGameMode(); // mode jeu (renderer/gamemode.js) // thèmes et plugins (renderer/better.js)
   if (window.ednid) window.ednid.onScreenPick(list => showScreenPicker(list));
 
   window.addEventListener('focus', () => { clearUnread(currentKey()); renderRail(); renderSidebar(); });
@@ -867,6 +871,7 @@ async function joinVoice({ roomId, serverId = null, channelId = null, threadId =
     localMutes: Object.keys(settings.localMutes || {}),
     transmit: !pttEnabled(),
     onSound: p => playBoardSound(p),
+    lowPower: typeof GM !== 'undefined' && GM.active,
     onChange: onVoiceChange,
   });
   S.voice = { room, roomId, serverId, channelId, threadId, connecting: true, known: new Set([S.me.id]) };

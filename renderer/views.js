@@ -247,7 +247,7 @@ function renderVoicePanel() {
     h('div', { class: 'vp-top' },
       h('div', { class: 'vp-text', onclick: goBack },
         h('span', { class: 'vp-state' + (S.voice.connecting ? ' connecting' : '') }, icon('signal', 16), S.voice.connecting ? 'Connexion…' : 'Vocal connecté'),
-        h('small', { class: 'ellipsis' }, voicePlaceName())),
+        h('small', { class: 'ellipsis' }, gameModeBadge(), voicePlaceName())),
       tip(h('button', { class: 'icon-btn', onclick: () => leaveVoice() }, icon('hangup', 20)), 'Se déconnecter')),
     h('div', { class: 'vp-actions' },
       tip(h('button', { class: 'vp-btn' + (r.cam ? ' on' : ''), onclick: toggleCamera, disabled: S.voice.connecting || S.camBusy }, icon(r.cam ? 'video' : 'videoOff', 18)), S.camBusy ? 'Un instant…' : r.cam ? 'Couper la caméra' : 'Activer la caméra'),

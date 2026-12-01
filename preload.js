@@ -19,6 +19,15 @@ contextBridge.exposeInMainWorld('ednid', {
     stop: () => ipcRenderer.invoke('ptt-stop'),
     onChange: cb => ipcRenderer.on('ptt', (_e, down) => cb(down)),
   },
+  // Mode jeu
+  game: {
+    priority: on => ipcRenderer.invoke('game-priority', on),
+    watch: (on, extra) => ipcRenderer.invoke('game-watch', on, extra),
+    setGpu: off => ipcRenderer.invoke('game-gpu', off),
+    gpuState: () => ipcRenderer.invoke('game-gpu-state'),
+    relaunch: () => ipcRenderer.invoke('game-relaunch'),
+    onGame: cb => ipcRenderer.on('game', (_e, name) => cb(name)),
+  },
   // Better Midcord : dossiers des thèmes et des plugins
   bm: {
     list: kind => ipcRenderer.invoke('bm-list', kind),

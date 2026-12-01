@@ -4,7 +4,8 @@ const path = require('path');
 const fs = require('fs');
 const dns = require('dns').promises;
 const net = require('net');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
+const os = require('os');
 
 let win = null;
 let tray = null;
@@ -14,6 +15,12 @@ let pendingPick = null;
 // L'appli s'appelait « Ednid Chat » : on garde le même dossier de données
 // pour que personne ne soit déconnecté ni ne perde ses réglages après le renommage.
 app.setPath('userData', path.join(app.getPath('appData'), 'Ednid Chat'));
+
+// Mode jeu : l'accélération matérielle se coupe avant le démarrage (réglage lu ici)
+const flagsFile = path.join(app.getPath('userData'), 'midcord-flags.json');
+let bootFlags = {};
+try { bootFlags = JSON.parse(fs.readFileSync(flagsFile, 'utf8')) || {}; } catch { /* premier lancement */ }
+if (bootFlags.noGpu) app.disableHardwareAcceleration();
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -149,6 +156,7 @@ app.whenReady().then(() => {
   setupBetterMidcord();
   setupLinkPreviews();
   setupPushToTalk();
+  setupGameMode();
   createWindow();
   createTray();
 });
@@ -199,7 +207,7 @@ function setupBetterMidcord() {
   }
 }
 
-app.on('before-quit', () => { quitting = true; stopPtt(); });
+app.on('before-quit', () => { quitting = true; stopPtt(); stopGameWatch(); });
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
@@ -347,4 +355,83 @@ function setupPushToTalk() {
     return true;
   });
   ipcMain.handle('ptt-stop', () => { stopPtt(); return true; });
+}
+
+/* =====================================================================
+ *  Mode jeu : priorité basse, accélération matérielle, détection des jeux
+ * ===================================================================== */
+const KNOWN_GAMES = {
+  'valorant-win64-shipping.exe': 'Valorant', 'league of legends.exe': 'League of Legends', 'cs2.exe': 'Counter-Strike 2',
+  'fortniteclient-win64-shipping.exe': 'Fortnite', 'r5apex.exe': 'Apex Legends', 'r5apex_dx12.exe': 'Apex Legends',
+  'overwatch.exe': 'Overwatch 2', 'rocketleague.exe': 'Rocket League', 'genshinimpact.exe': 'Genshin Impact',
+  'yuanshen.exe': 'Genshin Impact', 'starrail.exe': 'Honkai: Star Rail', 'zenlesszonezero.exe': 'Zenless Zone Zero',
+  'minecraft.windows.exe': 'Minecraft', 'rainbowsix.exe': 'Rainbow Six Siege', 'rainbowsix_be.exe': 'Rainbow Six Siege',
+  'cod.exe': 'Call of Duty', 'tslgame.exe': 'PUBG', 'dota2.exe': 'Dota 2', 'marvel-win64-shipping.exe': 'Marvel Rivals',
+  'destiny2.exe': 'Destiny 2', 'wow.exe': 'World of Warcraft', 'gta5.exe': 'GTA V', 'gta5_enhanced.exe': 'GTA V',
+  'rdr2.exe': 'Red Dead Redemption 2', 'eldenring.exe': 'Elden Ring', 'rustclient.exe': 'Rust', 'deadlock.exe': 'Deadlock',
+  'project8.exe': 'Deadlock', 'thefinals.exe': 'The Finals', 'eafc25.exe': 'EA FC 25', 'fc25.exe': 'EA FC 25', 'fc26.exe': 'EA FC 26',
+};
+let gameWatch = null;
+let lastGame = null;
+let priorityOn = false;
+let priorityTimer = null;
+
+function applyPriority() {
+  if (typeof os.setPriority !== 'function') return;
+  const level = priorityOn ? os.constants.priority.PRIORITY_BELOW_NORMAL : os.constants.priority.PRIORITY_NORMAL;
+  for (const m of app.getAppMetrics()) {
+    // Le service audio garde sa priorité : sinon la voix pourrait grésiller quand le jeu prend tout
+    if (m.type === 'Utility' && /audio/i.test(m.serviceName || m.name || '')) continue;
+    try { os.setPriority(m.pid, level); } catch { /* processus déjà fermé */ }
+  }
+}
+function stopGameWatch() { if (gameWatch) clearInterval(gameWatch); gameWatch = null; lastGame = null; }
+function scanGames(extra) {
+  if (process.platform !== 'win32') return;
+  execFile('tasklist', ['/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 8000, maxBuffer: 4 * 1024 * 1024 }, (err, out) => {
+    if (err || !out) return;
+    const names = new Map(Object.entries(KNOWN_GAMES));
+    for (const x of extra || []) names.set(String(x).toLowerCase().replace(/^.*[\\/]/, ''), x.replace(/\.exe$/i, ''));
+    let found = null;
+    for (const line of out.split(/\r?\n/)) {
+      const exe = (line.match(/^"([^"]+)"/) || [])[1];
+      if (exe && names.has(exe.toLowerCase())) { found = names.get(exe.toLowerCase()); break; }
+    }
+    if (found !== lastGame) {
+      lastGame = found;
+      if (win && !win.isDestroyed()) win.webContents.send('game', found);
+    }
+  });
+}
+function setupGameMode() {
+  ipcMain.handle('game-priority', (_e, on) => {
+    priorityOn = !!on;
+    applyPriority();
+    clearInterval(priorityTimer);
+    // Les processus de Chromium peuvent être recréés : on réapplique de temps en temps
+    if (priorityOn) priorityTimer = setInterval(applyPriority, 30000);
+    return true;
+  });
+  ipcMain.handle('game-watch', (_e, on, extra) => {
+    stopGameWatch();
+    if (!on) return true;
+    const list = Array.isArray(extra) ? extra.filter(x => typeof x === 'string' && /^[\w .()+-]{1,80}\.exe$/i.test(x)) : [];
+    scanGames(list);
+    gameWatch = setInterval(() => scanGames(list), 15000);
+    return true;
+  });
+  ipcMain.handle('game-gpu', (_e, off) => {
+    const flags = { ...bootFlags };
+    try { Object.assign(flags, JSON.parse(fs.readFileSync(flagsFile, 'utf8'))); } catch { /* */ }
+    flags.noGpu = !!off;
+    try { fs.writeFileSync(flagsFile, JSON.stringify(flags)); } catch { return { ok: false }; }
+    return { ok: true, restart: !!bootFlags.noGpu !== !!off };
+  });
+  ipcMain.handle('game-gpu-state', () => ({ running: !bootFlags.noGpu }));
+  ipcMain.handle('game-relaunch', () => {
+    quitting = true;
+    stopPtt();
+    app.relaunch();
+    app.exit(0);
+  });
 }

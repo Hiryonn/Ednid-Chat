@@ -8,7 +8,7 @@
  * personnes changent leur flux en même temps.
  */
 class VoiceRoom {
-  constructor({ sb, roomId, userId, iceServers, audio, sinkId, volumes, outputVolume, onChange, denoise, localMutes, transmit, onSound }) {
+  constructor({ sb, roomId, userId, iceServers, audio, sinkId, volumes, outputVolume, onChange, denoise, localMutes, transmit, onSound, lowPower }) {
     this.sb = sb;
     this.roomId = roomId;
     this.userId = userId;
@@ -28,6 +28,9 @@ class VoiceRoom {
     this.localMuted = new Set(localMutes || []); // personnes rendues muettes pour soi seulement
     this.transmit = transmit !== false; // appui pour parler : faux tant que la touche n'est pas enfoncée
     this.onSound = onSound || (() => {});  // soundboard
+    this.lowPower = !!lowPower; // mode jeu : voix plus légère, moins de calculs quand Midcord est caché
+    this._onVis = () => { if (this.lowPower) { this.restartMeter(); this.applyVideoPause(); } };
+    document.addEventListener('visibilitychange', this._onVis);
 
     this.peers = new Map();      // userId -> pair
     this.info = new Map();       // userId -> données presence
@@ -74,7 +77,7 @@ class VoiceRoom {
       });
     });
     await this.publish();
-    this.meterTimer = setInterval(() => this.measure(), 120);
+    this.restartMeter();
     this.emit();
   }
 
@@ -148,6 +151,7 @@ class VoiceRoom {
       }
     }
     if (this.screen) this.tuneScreen(peer);
+    this.tuneAudio(peer);
     if (!hasTracks) pc.addTransceiver('audio', { direction: 'recvonly' });
 
     pc.onnegotiationneeded = async () => {
@@ -167,7 +171,7 @@ class VoiceRoom {
     pc.ontrack = ({ track, streams }) => {
       const stream = streams[0] || new MediaStream([track]);
       peer.streams.set(stream.id, stream);
-      if (track.kind === 'video' && this.isScreenStream(id, stream.id)) track.enabled = this.watched.has(id);
+      if (track.kind === 'video') track.enabled = !this.videoPaused() && (!this.isScreenStream(id, stream.id) || this.watched.has(id));
       if (track.kind === 'audio') this.attachAudio(peer, stream);
       stream.onremovetrack = () => {
         if (!stream.getTracks().length) {
@@ -306,7 +310,7 @@ class VoiceRoom {
       for (const [sid, stream] of peer.streams) {
         if (!this.isScreenStream(peer.id, sid)) continue;
         // Image non regardée : on ne la décode pas (moins de processeur)
-        for (const t of stream.getVideoTracks()) t.enabled = this.watched.has(peer.id);
+        for (const t of stream.getVideoTracks()) t.enabled = !this.videoPaused() && this.watched.has(peer.id);
       }
     }
   }
@@ -467,6 +471,7 @@ class VoiceRoom {
     }
     if (old) { this.mic.removeTrack(old); old.stop(); }
     this.mic.addTrack(newTrack);
+    for (const peer of this.peers.values()) this.tuneAudio(peer);
     this.noMic = false;
     this.analysers.delete('me');
     this.watchLevel('me', this.mic);
@@ -620,8 +625,46 @@ class VoiceRoom {
     });
   }
 
+  /* ------------------------------ Mode jeu ------------------------------ */
+  setLowPower(on) {
+    on = !!on;
+    if (this.lowPower === on) return;
+    this.lowPower = on;
+    for (const peer of this.peers.values()) this.tuneAudio(peer);
+    this.restartMeter();
+    this.applyVideoPause();
+  }
+  videoPaused() { return this.lowPower && document.hidden; }
+  restartMeter() {
+    clearInterval(this.meterTimer);
+    if (this.closed) return;
+    // Midcord caché derrière le jeu : on mesure qui parle 5 fois moins souvent
+    this.meterTimer = setInterval(() => this.measure(), this.videoPaused() ? 600 : 120);
+  }
+  tuneAudio(peer) {
+    for (const t of this.mic?.getAudioTracks() || []) {
+      const sender = peer.senders.get(t.id);
+      if (!sender || !sender.getParameters) continue;
+      const p = sender.getParameters();
+      if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+      if (this.lowPower) p.encodings[0].maxBitrate = 20000; else delete p.encodings[0].maxBitrate;
+      sender.setParameters(p).catch(() => {});
+    }
+  }
+  /* Caméras et streams en pause tant que Midcord est caché (rien à décoder ni afficher) */
+  applyVideoPause() {
+    const pause = this.videoPaused();
+    for (const peer of this.peers.values()) {
+      for (const [sid, stream] of peer.streams) {
+        const screen = this.isScreenStream(peer.id, sid);
+        for (const t of stream.getVideoTracks()) t.enabled = !pause && (!screen || this.watched.has(peer.id));
+      }
+    }
+  }
+
   async leave() {
     this.closed = true;
+    document.removeEventListener('visibilitychange', this._onVis);
     clearInterval(this.meterTimer);
     for (const id of [...this.peers.keys()]) this.closePeer(id);
     for (const s of [this.mic, this.rawMic, this.cam, this.screen]) s?.getTracks().forEach(t => t.stop());
