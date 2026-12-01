@@ -1,7 +1,7 @@
 {
   "name": "ednid-chat",
   "productName": "Midcord",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "description": "Messagerie façon Discord : serveurs, salons texte et vocaux, messages privés, amis, vidéo et partage d'écran.",
   "main": "main.js",
   "author": "Ednid Factory",
@@ -12,7 +12,8 @@
     "dist": "electron-builder --win dir --x64 --publish never"
   },
   "dependencies": {
-    "@supabase/supabase-js": "2.49.4"
+    "@supabase/supabase-js": "2.49.4",
+    "livekit-client": "^2.5.0"
   },
   "devDependencies": {
     "electron": "^33.2.0",

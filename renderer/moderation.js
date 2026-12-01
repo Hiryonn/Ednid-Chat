@@ -49,6 +49,9 @@ function auditText(row, sid) {
     sticker_delete: () => `a supprimé le sticker « ${d.name} »`,
     post_update: () => `a ${d.locked ? 'verrouillé' : 'déverrouillé'}${d.pinned ? ' et épinglé' : ''} la publication « ${d.title} »`,
     follow: () => `a suivi le salon d’annonces #${d.channel}`,
+    automod: () => `a bloqué un message de ${who} dans #${d.channel || '?'} (${({ word: `mot interdit « ${d.info} »`, link: `lien vers ${d.info}`, mentions: `${d.info} mentions`, spam: 'spam', repeat: 'message répété' })[d.rule] || d.rule})${d.timeout ? ` et l’a exclu ${minutesText(d.timeout)}` : ''}${d.content ? ` : « ${String(d.content).slice(0, 80)} »` : ''}`,
+    automod_raid: () => `a fermé les arrivées pendant ${minutesText(d.minutes)} : ${d.joins} arrivées en ${d.seconds} s (anti-raid)`,
+    automod_raid_end: () => 'a rouvert les arrivées (fin de la protection anti-raid)',
   };
   return (T[row.action] || (() => row.action))();
 }
@@ -63,14 +66,14 @@ const AUDIT_ICON = { kick: 'logout', ban: 'ban', unban: 'check', timeout: 'clock
   role_add: 'shield', role_remove: 'shield', role_insert: 'shield', role_update: 'shield', role_delete: 'shield',
   channel_insert: 'hash', channel_update: 'hash', channel_delete: 'hash', server_update: 'settings', invite_create: 'link',
   emoji_insert: 'smile', emoji_update: 'smile', emoji_delete: 'smile', sticker_insert: 'sticker', sticker_update: 'sticker', sticker_delete: 'sticker',
-  post_update: 'forum', follow: 'megaphone' };
+  post_update: 'forum', follow: 'megaphone', automod: 'shield', automod_raid: 'shield', automod_raid_end: 'shield' };
 
 function auditRow(row, sid) {
   return h('div', { class: 'audit-row' },
-    h('span', { class: 'audit-ico ' + (['ban', 'kick', 'purge', 'message_delete', 'timeout'].includes(row.action) ? 'warn' : '') }, icon(AUDIT_ICON[row.action] || 'history', 16)),
+    h('span', { class: 'audit-ico ' + (['ban', 'kick', 'purge', 'message_delete', 'timeout', 'automod', 'automod_raid'].includes(row.action) ? 'warn' : '') }, icon(AUDIT_ICON[row.action] || 'history', 16)),
     row.actor_id ? avatarEl(row.actor_id, 24, { sid }) : null,
     h('div', { class: 'grow', style: { minWidth: 0 } },
-      h('div', null, h('strong', null, row.actor_id ? displayName(row.actor_id, sid) : 'Quelqu’un'), ' ', auditText(row, sid)),
+      h('div', null, h('strong', null, row.actor_id ? displayName(row.actor_id, sid) : /^automod/.test(row.action) && row.action !== 'automod_raid_end' ? 'AutoMod' : 'Quelqu’un'), ' ', auditText(row, sid)),
       h('small', { class: 'muted' }, fmtDate(row.created_at))));
 }
 
@@ -221,10 +224,11 @@ async function drawAuditTab(pane, sid, isCurrent) {
   let before = null;
   const rows = [];
   const sel = h('select', { class: 'input', style: { width: 'auto' } },
-    [['', 'Toutes les actions'], ['sanctions', 'Sanctions'], ['messages', 'Messages supprimés'], ['roles', 'Rôles'], ['channels', 'Salons'], ['expressions', 'Émojis et stickers']]
+    [['', 'Toutes les actions'], ['sanctions', 'Sanctions'], ['automod', 'AutoMod'], ['messages', 'Messages supprimés'], ['roles', 'Rôles'], ['channels', 'Salons'], ['expressions', 'Émojis et stickers']]
       .map(([v, l]) => h('option', { value: v }, l)));
   const GROUPS = {
     sanctions: ['kick', 'ban', 'unban', 'timeout', 'timeout_end', 'purge'],
+    automod: ['automod', 'automod_raid', 'automod_raid_end'],
     messages: ['message_delete', 'purge'],
     roles: ['role_add', 'role_remove', 'role_insert', 'role_update', 'role_delete'],
     channels: ['channel_insert', 'channel_update', 'channel_delete', 'post_update', 'follow'],

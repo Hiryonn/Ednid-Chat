@@ -81,7 +81,22 @@ function createWindow() {
     }
   });
   win.on('focus', () => win.flashFrame(false));
+
+  // Si l'affichage plante (stream lourd, pilote graphique…), on note pourquoi
+  // et on recharge au lieu de laisser une fenêtre blanche.
+  win.webContents.on('render-process-gone', (_e, d) => {
+    logCrash('renderer', d);
+    if (d.reason !== 'clean-exit' && win && !win.isDestroyed()) setTimeout(() => win.reload(), 1000);
+  });
 }
+
+function logCrash(kind, d) {
+  try {
+    const line = `${new Date().toISOString()} ${kind} ${d.type || ''} ${d.reason} code=${d.exitCode} v${app.getVersion()}\n`;
+    fs.appendFileSync(path.join(app.getPath('userData'), 'crash.log'), line);
+  } catch { /* */ }
+}
+app.on('child-process-gone', (_e, d) => logCrash('process', d));
 
 function createTray() {
   const img = nativeImage.createFromPath(iconPath()).resize({ width: 16, height: 16 });
@@ -144,7 +159,7 @@ app.whenReady().then(() => {
   ipcMain.handle('version', () => app.getVersion());
   // Liens vers le launcher Ednid Factory, et seulement ceux-là
   ipcMain.handle('open-launcher', async (_e, url) => {
-    if (!/^ednid-factory:\/\/(join|profile|app)\/[A-Za-z0-9_-]{1,100}$/.test(String(url || ''))) return false;
+    if (!/^ednid-factory:\/\/(join|profile|app)\/[A-Za-z0-9_-]{1,100}(\/[a-z0-9-]{1,64})?$/.test(String(url || ''))) return false;
     try {
       await shell.openExternal(url);
       return true;

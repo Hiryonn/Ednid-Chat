@@ -21,6 +21,14 @@ const settings = Object.assign({
   volumes: {},
   outputVolume: 1,
 }, LS.get('settings', {}));
+// 1.7.2 : le niveau de base des voix est doublé. Les volumes déjà montés
+// au-dessus de 100 % sont divisés par deux pour garder le même rendu.
+if (!settings.voiceGainV2) {
+  if (settings.outputVolume > 1) settings.outputVolume /= 2;
+  for (const [k, v] of Object.entries(settings.volumes || {})) if (v > 1) settings.volumes[k] = v / 2;
+  settings.voiceGainV2 = true;
+  LS.set('settings', settings);
+}
 function saveSettings() { LS.set('settings', settings); Sounds.setEnabled(settings.sounds); }
 Sounds.setEnabled(settings.sounds);
 
@@ -247,6 +255,7 @@ async function startApp(session) {
   subscribeDb();
   startPresence();
   startLauncherActivity().catch(() => {}); // activité Ednid Factory des amis (renderer/launcher.js)
+  communityInit().then(() => { if (S.view.kind === 'server') maybeOnboarding(S.view.serverId); }).catch(() => {}); // AutoMod, accueil, rôles par réaction (renderer/community.js)
   bmInit().catch(err => console.warn('Better Midcord', err));
   initGameMode(); // mode jeu (renderer/gamemode.js) // thèmes et plugins (renderer/better.js)
   if (window.ednid) window.ednid.onScreenPick(list => showScreenPicker(list));
@@ -288,8 +297,9 @@ const STATUS_LABEL = { online: 'En ligne', idle: 'Absent', dnd: 'Ne pas dérange
 
 /* ------------------------------ Données ------------------------------- */
 async function loadServers() {
-  const { data: mem, error } = await sb.from('server_members').select('server_id, joined_at').eq('user_id', S.me.id).order('joined_at');
+  const { data: mem, error } = await sb.from('server_members').select('*').eq('user_id', S.me.id).order('joined_at');
   if (error) throw error;
+  S.myMembership = new Map((mem || []).map(r => [r.server_id, r])); // accueil et règles (community.js)
   const ids = (mem || []).map(r => r.server_id);
   if (!ids.length) {
     S.servers = [];
@@ -584,9 +594,16 @@ async function sendMessage(key, content, files, replyTo, extra = {}) {
     const row = { ...msg };
     delete row.pending;
     delete row.created_at;
-    const { error } = await sb.from('messages').insert(row);
+    const { data: saved, error } = await sb.from('messages').insert(row).select('id');
     if (error) throw error;
     msg.pending = false;
+    // Rien d'enregistré sans erreur : l'AutoMod du serveur l'a bloqué (community.js)
+    if (Array.isArray(saved) && !saved.length && msg.channel_id) {
+      const why = typeof automodExplain === 'function' ? await automodExplain(channelById(msg.channel_id)?.server_id) : 'Message bloqué.';
+      msg.failed = true;
+      msg.blocked = why;
+      toast(why, 'error', 7000);
+    }
   } catch (err) {
     msg.pending = false;
     msg.failed = true;
@@ -836,6 +853,7 @@ const onPresenceChanged = (() => {
       refreshHome();
       if (S.view.kind === 'dm') renderDmCallBanner();
       checkIncomingCalls();
+      if (typeof renderStageIfVisible === 'function') renderStageIfVisible(); // barre « Ensemble » du salon
     });
   };
 })();
@@ -862,7 +880,10 @@ function voiceUsers(roomId) {
 async function joinVoice({ roomId, serverId = null, channelId = null, threadId = null }) {
   if (S.voice && S.voice.roomId === roomId) return;
   if (S.voice) await leaveVoice(true);
-  const room = new VoiceRoom({
+  // Salons de serveur : relais LiveKit Cloud s'il est en place (renderer/sfu.js), sinon pair-à-pair
+  const lk = typeof sfuToken === 'function' ? await sfuToken(roomId) : null;
+  if (S.voice) await leaveVoice(true);
+  const opts = {
     sb, roomId, userId: S.me.id,
     iceServers: CFG.iceServers,
     audio: audioConstraints(),
@@ -873,9 +894,11 @@ async function joinVoice({ roomId, serverId = null, channelId = null, threadId =
     localMutes: Object.keys(settings.localMutes || {}),
     transmit: !pttEnabled(),
     onSound: p => playBoardSound(p),
+    onGame: p => typeof onGameMessage === 'function' && onGameMessage(p),
     lowPower: typeof GM !== 'undefined' && GM.active,
     onChange: onVoiceChange,
-  });
+  };
+  let room = lk ? new SfuVoiceRoom({ ...opts, lkUrl: lk.url, lkToken: lk.token }) : new VoiceRoom(opts);
   S.voice = { room, roomId, serverId, channelId, threadId, connecting: true, known: new Set([S.me.id]) };
   S.ignoredCalls.delete(roomId);
   renderAllSoft();
@@ -883,14 +906,34 @@ async function joinVoice({ roomId, serverId = null, channelId = null, threadId =
     await room.start();
   } catch (err) {
     console.error(err);
-    toast('Connexion au vocal impossible : ' + friendlyError(err), 'error');
-    await room.leave();
-    if (S.voice && S.voice.room === room) S.voice = null;
-    renderAllSoft();
-    return;
+    if (room.sfu && S.voice && S.voice.room === room) {
+      // Relais injoignable (quota atteint, coupure…) : on repasse en pair-à-pair
+      await room.leave();
+      room = new VoiceRoom(opts);
+      S.voice.room = room;
+      toast('Le relais vocal LiveKit ne répond pas : connexion directe à la place.', 'info');
+      try { await room.start(); } catch (err2) { err = err2; room.failed = true; }
+    } else room.failed = true;
+    if (room.failed) {
+      toast('Connexion au vocal impossible : ' + friendlyError(err), 'error');
+      await room.leave();
+      if (S.voice && S.voice.room === room) S.voice = null;
+      renderAllSoft();
+      return;
+    }
   }
   if (!S.voice || S.voice.room !== room) return;
   S.voice.connecting = false;
+  // Tout le monde doit passer par le même chemin pour s'entendre
+  setTimeout(() => {
+    if (!S.voice || S.voice.room !== room) return;
+    const others = [...room.info.entries()].filter(([id]) => id !== S.me.id);
+    if (!room.sfu && others.some(([, i]) => i.sfu)) toast('Les autres passent par le relais vocal LiveKit, mais il n’a pas répondu pour toi : vous risquez de ne pas vous entendre. Quitte et rejoins le salon.', 'error', 9000);
+    if (room.sfu) {
+      const old = others.filter(([, i]) => !i.sfu).map(([id]) => displayName(id, serverId));
+      if (old.length) toast(`${old.join(', ')} ${old.length > 1 ? 'utilisent' : 'utilise'} une ancienne version de Midcord : mettez-vous tous à jour pour vous entendre.`, 'info', 9000);
+    }
+  }, 2500);
   if (S.selfDeafened) room.setDeafened(true);
   else if (S.selfMuted) room.setMuted(true);
   if (room.noMic) toast("Aucun micro détecté : tu entends les autres mais ils ne t'entendent pas.", 'info');
@@ -1058,7 +1101,7 @@ function openServer(serverId) {
   const last = S.lastChannel[serverId];
   const ch = list.find(c => c.id === last && c.kind !== 'voice') || list.find(c => c.kind === 'text') || list.find(c => c.kind !== 'voice');
   go({ kind: 'server', serverId, channelId: ch ? ch.id : null });
-  loadMembers(serverId);
+  loadMembers(serverId).then(() => { if (typeof maybeOnboarding === 'function') maybeOnboarding(serverId); });
 }
 
 function openChannel(c) {
@@ -1081,12 +1124,17 @@ function renderAllSoft() {
 }
 
 /* ------------------------------ Actions serveur ----------------------- */
-async function createServer(name, iconFile) {
+async function createServer(name, iconFile, template) {
   const id = uuid();
   let icon_url = null;
   if (iconFile) icon_url = (await uploadFile(iconFile)).url;
   const { error } = await sb.from('servers').insert({ id, name, owner_id: S.me.id, icon_url });
   if (error) throw error;
+  // Modèle (community.js) : salons, rôles, accueil, AutoMod
+  if (template && template.tpl) {
+    const t = toast('Mise en place du modèle…', 'info', 0);
+    try { await applyTemplate(id, template.tpl); } catch (err) { toast('Modèle appliqué en partie : ' + friendlyError(err), 'error'); } finally { t.remove(); }
+  }
   await loadServers();
   openServer(id);
 }

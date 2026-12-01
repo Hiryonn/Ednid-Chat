@@ -79,6 +79,13 @@ async function openLauncherLink(action, target) {
   return ok;
 }
 
+/* Rejoindre un ami dans un logiciel précis (Spot-On, Ednid Anime…).
+   Un seul logiciel à rejoindre : ancien format de lien, compris par tous les launchers. */
+function joinFriendApp(uid, appId) {
+  const joinable = launcherApps(uid).filter(a => a.joinable);
+  return joinable.length > 1 && appId ? openLauncherLink('join', `${uid}/${appId}`) : openLauncherLink('join', uid);
+}
+
 /* Bloc détaillé pour la carte de profil */
 function launcherActivityCard(uid) {
   const apps = launcherApps(uid);
@@ -93,7 +100,7 @@ function launcherActivityCard(uid) {
         a.state ? h('div', { class: 'la-state' }, a.state) : null,
         a.startedAt ? h('div', { class: 'la-state' }, launcherSince(a.startedAt)) : null),
       a.joinable && uid !== S.me.id
-        ? h('button', { class: 'btn small green', onclick: () => { popoverClose?.(); openLauncherLink('join', uid); } },
+        ? h('button', { class: 'btn small green', onclick: () => { popoverClose?.(); joinFriendApp(uid, a.id); } },
             (a.join && a.join.label) || 'Rejoindre')
         : null)),
   ];

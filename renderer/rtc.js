@@ -7,8 +7,16 @@
  * Négociation « parfaite » (perfect negotiation) : aucun conflit si deux
  * personnes changent leur flux en même temps.
  */
+const VOICE_BASE_GAIN = 2;
+// Qualités de stream. « Fluide » pour les jeux : 720p, image en mouvement, débit modéré.
+// « Net » pour du texte ou du code : 1080p mais 15 images/s.
+const STREAM_QUALITY = {
+  fluide: { width: 1280, height: 720, fps: 30, hint: 'motion', bitrate: 2_500_000, keep: 'maintain-framerate' },
+  net: { width: 1920, height: 1080, fps: 15, hint: 'detail', bitrate: 2_500_000, keep: 'maintain-resolution' },
+};
+
 class VoiceRoom {
-  constructor({ sb, roomId, userId, iceServers, audio, sinkId, volumes, outputVolume, onChange, denoise, localMutes, transmit, onSound, lowPower }) {
+  constructor({ sb, roomId, userId, iceServers, audio, sinkId, volumes, outputVolume, onChange, denoise, localMutes, transmit, onSound, onGame, lowPower }) {
     this.sb = sb;
     this.roomId = roomId;
     this.userId = userId;
@@ -28,6 +36,7 @@ class VoiceRoom {
     this.localMuted = new Set(localMutes || []); // personnes rendues muettes pour soi seulement
     this.transmit = transmit !== false; // appui pour parler : faux tant que la touche n'est pas enfoncée
     this.onSound = onSound || (() => {});  // soundboard
+    this.onGame = onGame || null;           // mini-jeux (games.js)
     this.lowPower = !!lowPower; // mode jeu : voix plus légère, moins de calculs quand Midcord est caché
     this._onVis = () => { if (this.lowPower) { this.restartMeter(); this.applyVideoPause(); } };
     document.addEventListener('visibilitychange', this._onVis);
@@ -67,6 +76,7 @@ class VoiceRoom {
       if (payload && payload.to === this.userId) this.onSignal(payload);
     });
     this.ch.on('broadcast', { event: 'sound' }, ({ payload }) => { if (payload) this.onSound(payload); });
+    this.ch.on('broadcast', { event: 'game' }, ({ payload }) => { if (payload && this.onGame) this.onGame(payload); });
     this.ch.on('presence', { event: 'sync' }, () => this.syncPeers());
 
     await new Promise((resolve, reject) => {
@@ -92,6 +102,7 @@ class VoiceRoom {
       muted: this.muted || this.noMic,
       deafened: this.deafened,
       streams,
+      watching: [...this.watched], // le streamer n'envoie l'image qu'à ceux qui regardent
       at: Date.now(),
     });
   }
@@ -121,6 +132,7 @@ class VoiceRoom {
     for (const uid of [...this.watched]) {
       if (!Object.values(this.info.get(uid)?.streams || {}).includes('screen')) this.watched.delete(uid);
     }
+    if (this.screen) for (const peer of this.peers.values()) this.tuneScreen(peer);
     this.applyStreamGains();
     this.emit();
   }
@@ -235,16 +247,18 @@ class VoiceRoom {
   }
 
   /* ------------------------------ Audio ---------------------------------- */
+  // Niveau de base des voix : 100 % dans Midcord = l'ancien 200 % (calé sur Discord).
   // Les voix passent par Web Audio : un gain par personne (0 à 200 %), un volume
   // général, puis un limiteur pour éviter la saturation quand on monte le son.
   outCtx() {
     if (!this.out) {
       this.out = new AudioContext({ latencyHint: 'interactive' });
       this.master = this.out.createGain();
-      this.master.gain.value = this.deafened ? 0 : this.outVolume;
+      this.master.gain.value = this.deafened ? 0 : this.outVolume * VOICE_BASE_GAIN;
+      // Limiteur doux : le gain de base plus élevé ne doit pas faire saturer
       const limiter = this.out.createDynamicsCompressor();
-      limiter.threshold.value = -2;
-      limiter.knee.value = 0;
+      limiter.threshold.value = -3;
+      limiter.knee.value = 3;
       limiter.ratio.value = 20;
       limiter.attack.value = 0.002;
       limiter.release.value = 0.15;
@@ -299,6 +313,7 @@ class VoiceRoom {
   setWatching(uid, on) {
     if (on) this.watched.add(uid); else this.watched.delete(uid);
     this.applyStreamGains();
+    this.publish();
     this.emit();
   }
   applyStreamGains() {
@@ -421,13 +436,18 @@ class VoiceRoom {
     if (!on) { this.lastVoice.delete(this.userId); this.speaking.delete(this.userId); this.emit(); }
   }
 
+  /* Mini-jeux (games.js) : messages de partie pour tout le salon */
+  sendGame(payload) {
+    this.ch?.send({ type: 'broadcast', event: 'game', payload });
+  }
+
   /* Soundboard : joue un son chez tout le monde dans le salon */
   sendSound(payload) {
     this.ch?.send({ type: 'broadcast', event: 'sound', payload });
   }
 
   applyDeafen() {
-    if (this.master) this.master.gain.setTargetAtTime(this.deafened ? 0 : this.outVolume, this.out.currentTime, 0.02);
+    if (this.master) this.master.gain.setTargetAtTime(this.deafened ? 0 : this.outVolume * VOICE_BASE_GAIN, this.out.currentTime, 0.02);
   }
 
   /* Intensité de la suppression de bruit : en direct, sans couper */
@@ -539,13 +559,17 @@ class VoiceRoom {
   async setScreen(on, withAudio = true) {
     if (on && !this.screen) {
       const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 30 }, width: { max: 1920 }, height: { max: 1080 } },
+        video: { frameRate: { ideal: 30, max: 30 }, width: { max: 1920 }, height: { max: 1080 } },
         audio: withAudio,
       });
+      // La qualité est choisie dans le sélecteur (qui répond avant ce point)
+      const q = this.streamPreset();
       const vt = stream.getVideoTracks()[0];
       if (vt) {
-        vt.contentHint = 'detail';
+        vt.contentHint = q.hint;
         vt.onended = () => this.setScreen(false);
+        // On réduit à la source : moins d'images à capturer et à encoder
+        await vt.applyConstraints({ width: { max: q.width }, height: { max: q.height }, frameRate: { max: q.fps } }).catch(() => {});
       }
       this.screen = stream;
       await this.publish();
@@ -560,14 +584,34 @@ class VoiceRoom {
     this.emit();
   }
 
+  streamPreset() {
+    // Mode jeu actif : toujours « fluide », le PC a déjà fort à faire
+    const gm = typeof GM !== 'undefined' && GM.active;
+    return STREAM_QUALITY[gm ? 'fluide' : this.streamQuality] || STREAM_QUALITY.fluide;
+  }
+  /* Chaque spectateur a son propre encodage (pair-à-pair) : on ne l'active que
+     pour ceux qui regardent vraiment. Les anciennes versions ne disent pas ce
+     qu'elles regardent : on leur envoie l'image comme avant. */
   tuneScreen(peer) {
-    const vt = this.screen?.getVideoTracks()[0];
-    const sender = vt && peer.senders.get(vt.id);
-    if (!sender) return;
-    const p = sender.getParameters();
-    if (!p.encodings || !p.encodings.length) p.encodings = [{}];
-    p.encodings[0].maxBitrate = 3_000_000;
-    sender.setParameters(p).catch(() => {});
+    if (!this.screen) return;
+    const q = this.streamPreset();
+    const w = this.info.get(peer.id)?.watching;
+    const active = Array.isArray(w) ? w.includes(this.userId) : true;
+    for (const t of this.screen.getTracks()) {
+      const sender = peer.senders.get(t.id);
+      if (!sender || !sender.getParameters) continue;
+      const p = sender.getParameters();
+      if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+      const e = p.encodings[0];
+      if (t.kind === 'video') {
+        if (e.active === active && e.maxBitrate === q.bitrate && p.degradationPreference === q.keep) continue;
+        e.maxBitrate = q.bitrate;
+        e.maxFramerate = q.fps;
+        p.degradationPreference = q.keep;
+      } else if (e.active === active) continue;
+      e.active = active;
+      sender.setParameters(p).catch(() => {});
+    }
   }
 
   /* --------------------------- Pour l'affichage -------------------------- */

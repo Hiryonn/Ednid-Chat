@@ -399,6 +399,9 @@ function openServerSettings(s, startTab) {
     ['sounds', 'Soundboard', can(sid, P.MANAGE_EXPRESSIONS)],
     ['bots', 'Webhooks et bots', can(sid, P.WEBHOOKS) || can(sid, P.MANAGE_SERVER)],
     ['moderation', 'Modération', isModerator(sid)],
+    ['automod', 'AutoMod', isModerator(sid)],
+    ['onboarding', 'Accueil et règles', can(sid, P.MANAGE_SERVER)],
+    ['template', 'Modèle du serveur', can(sid, P.MANAGE_SERVER)],
     ['modlog', 'Journal de modération', isModerator(sid)],
   ];
 
@@ -418,6 +421,9 @@ function openServerSettings(s, startTab) {
       bots: () => drawBotsTab(pane, sid, () => tab === 'bots'),
       moderation: () => drawModerationTab(pane, sid),
       modlog: () => drawAuditTab(pane, sid, () => tab === 'modlog'),
+      automod: () => drawAutomodTab(pane, sid),
+      onboarding: () => drawOnboardingTab(pane, sid),
+      template: () => drawTemplateTab(pane, sid),
     })[tab](srv);
   };
 

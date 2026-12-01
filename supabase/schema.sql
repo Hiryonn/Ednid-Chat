@@ -1615,3 +1615,355 @@ exception when duplicate_object then null; end $$;
 grant update (username, display_name, avatar_url, status_text, banner_url, banner_color, bio, pronouns,
               theme_colors, avatar_decoration, name_style, nameplate, custom_frame, custom_nameplate)
   on public.profiles to authenticated;
+
+-- =====================================================================
+--  VERSION 1.8 — AutoMod, accueil et règles, rôles par réaction
+--  (Midcord 1.8.0 ; les mini-jeux n'ont besoin de rien dans la base)
+-- =====================================================================
+
+-- Rôles qu'on peut s'attribuer soi-même (accueil, réactions) : aucune permission de gestion
+create or replace function public.self_assignable_role(rid uuid, sid uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from roles where id = rid and server_id = sid and (permissions & 983295) = 0);
+$$;
+
+-- ----------------------------------------------------------------------
+--  AutoMod : réglages (lisibles seulement par les modérateurs)
+--  config = {
+--    words:    { on, list: ["mot", "début*"] },
+--    links:    { on, allow: ["youtube.com", …] },
+--    mentions: { on, max: 5 },
+--    spam:     { on, count: 5, seconds: 8, repeat: true, timeout: 5 },
+--    newcomers:{ on, account_minutes: 60, member_minutes: 10 },
+--    raid:     { on, joins: 10, seconds: 60, minutes: 15 }
+--  }
+-- ----------------------------------------------------------------------
+create table if not exists public.server_automod (
+  server_id  uuid primary key references public.servers (id) on delete cascade,
+  config     jsonb not null default '{}'::jsonb,
+  raid_until timestamptz,
+  updated_at timestamptz not null default now()
+);
+do $$ begin
+  alter table public.server_automod add constraint automod_config_size check (pg_column_size(config) < 32000);
+exception when duplicate_object then null; end $$;
+
+-- Dernier message bloqué pour chacun (pour lui dire pourquoi)
+create table if not exists public.automod_last (
+  user_id   uuid primary key references public.profiles (id) on delete cascade,
+  server_id uuid,
+  rule      text not null,
+  info      text,
+  minutes   int,
+  at        timestamptz not null default now()
+);
+
+create index if not exists messages_author_recent on public.messages (author_id, created_at desc);
+
+-- Texte comparable : minuscules, sans accents
+create or replace function public.automod_norm(t text) returns text
+language sql immutable as $$
+  select translate(lower(coalesce(t, '')), 'àâäáãåçéèêëíìîïñóòôöõúùûüýÿ', 'aaaaaaceeeeiiiinooooouuuuyy');
+$$;
+
+-- Mot interdit → motif : mot entier, « * » = n'importe quelle suite de lettres
+create or replace function public.automod_pattern(w text) returns text
+language sql immutable as $$
+  select '(^|[^a-z0-9])' || replace(regexp_replace(public.automod_norm(trim(w)), '([.+?^$(){}|\[\]\\])', '\\\1', 'g'), '*', '[a-z0-9]*') || '($|[^a-z0-9])';
+$$;
+
+-- Contenu interdit (mots, liens, mentions) : renvoie {règle, détail} ou null
+create or replace function public.automod_content(cfg jsonb, content text) returns text[]
+language plpgsql stable set search_path = public as $$
+declare txt text := public.automod_norm(content); w text; m text[]; dom text; ok boolean; d text; n int;
+begin
+  if coalesce((cfg->'words'->>'on')::boolean, false) then
+    for w in select jsonb_array_elements_text(coalesce(cfg->'words'->'list', '[]'::jsonb)) loop
+      if char_length(trim(w)) > 0 and txt ~ public.automod_pattern(w) then return array['word', w]; end if;
+    end loop;
+  end if;
+  if coalesce((cfg->'links'->>'on')::boolean, false) then
+    for m in select regexp_matches(coalesce(content, ''), '(?:https?://|www\.)([A-Za-z0-9.-]+)', 'gi') loop
+      dom := lower(regexp_replace(m[1], '^www\.', ''));
+      ok := false;
+      for d in select lower(trim(jsonb_array_elements_text(coalesce(cfg->'links'->'allow', '[]'::jsonb)))) loop
+        d := regexp_replace(d, '^(https?://)?(www\.)?', '');
+        if d <> '' and (dom = d or dom like '%.' || d) then ok := true; exit; end if;
+      end loop;
+      if not ok then return array['link', dom]; end if;
+    end loop;
+  end if;
+  if coalesce((cfg->'mentions'->>'on')::boolean, false) then
+    n := (char_length(coalesce(content, '')) - char_length(replace(coalesce(content, ''), '<@', ''))) / 2
+       + (char_length(coalesce(content, '')) - char_length(replace(coalesce(content, ''), '@everyone', ''))) / 9;
+    if n > greatest(1, coalesce((cfg->'mentions'->>'max')::int, 5)) then return array['mentions', n::text]; end if;
+  end if;
+  return null;
+end $$;
+
+-- Avant chaque message de salon : règles du serveur, nouveaux venus, contenu, spam
+create or replace function public.automod_message() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare sid uuid; cfg jsonb; mem server_members%rowtype; ob jsonb; hit text[]; rule text; info text; mins int := 0;
+        tout int := 0; n int; secs int;
+begin
+  if new.channel_id is null or new.bot is not null or new.crosspost is not null or new.published_at is not null then return new; end if;
+  sid := channel_server(new.channel_id);
+  if sid is null or new.author_id is distinct from auth.uid() then return new; end if;
+  -- le propriétaire et les modérateurs (Gérer le serveur / les messages) ne sont jamais bloqués
+  if public.has_perm(sid, 2) or public.has_perm(sid, 128) then return new; end if;
+  select * into mem from server_members where server_id = sid and user_id = new.author_id;
+  if mem.user_id is null then return new; end if; -- la règle d'accès refusera de toute façon
+
+  -- Règles à accepter (accueil)
+  select onboarding into ob from servers where id = sid;
+  if coalesce((ob->>'on')::boolean, false) and jsonb_array_length(coalesce(ob->'rules', '[]'::jsonb)) > 0 and mem.rules_accepted_at is null then
+    rule := 'rules';
+  end if;
+
+  select config into cfg from server_automod where server_id = sid;
+  cfg := coalesce(cfg, '{}'::jsonb);
+
+  -- Comptes ou arrivées trop récents
+  if rule is null and coalesce((cfg->'newcomers'->>'on')::boolean, false) then
+    n := coalesce((cfg->'newcomers'->>'account_minutes')::int, 0);
+    mins := ceil(extract(epoch from ((select created_at from profiles where id = new.author_id) + make_interval(mins => n) - now())) / 60);
+    if n > 0 and mins > 0 then rule := 'new_account'; end if;
+    if rule is null then
+      n := coalesce((cfg->'newcomers'->>'member_minutes')::int, 0);
+      mins := ceil(extract(epoch from (mem.joined_at + make_interval(mins => n) - now())) / 60);
+      if n > 0 and mins > 0 then rule := 'new_member'; end if;
+    end if;
+  end if;
+
+  -- Mots, liens, mentions
+  if rule is null then
+    hit := public.automod_content(cfg, new.content);
+    if hit is not null then rule := hit[1]; info := hit[2]; end if;
+  end if;
+
+  -- Spam : trop de messages d'affilée, ou le même message répété
+  if rule is null and coalesce((cfg->'spam'->>'on')::boolean, false) then
+    secs := greatest(2, least(120, coalesce((cfg->'spam'->>'seconds')::int, 8)));
+    select count(*) into n from messages m join channels c on c.id = m.channel_id
+     where m.author_id = new.author_id and c.server_id = sid and m.created_at > now() - make_interval(secs => secs);
+    if n >= greatest(2, coalesce((cfg->'spam'->>'count')::int, 5)) then rule := 'spam'; end if;
+    if rule is null and coalesce((cfg->'spam'->>'repeat')::boolean, true) and char_length(trim(new.content)) > 0 then
+      select count(*) into n from messages m join channels c on c.id = m.channel_id
+       where m.author_id = new.author_id and c.server_id = sid and m.created_at > now() - interval '60 seconds'
+         and public.automod_norm(trim(m.content)) = public.automod_norm(trim(new.content));
+      if n >= 2 then rule := 'repeat'; end if;
+    end if;
+    if rule in ('spam', 'repeat') then tout := greatest(0, least(1440, coalesce((cfg->'spam'->>'timeout')::int, 5))); end if;
+  end if;
+
+  if rule is null then return new; end if;
+
+  insert into automod_last (user_id, server_id, rule, info, minutes, at)
+  values (new.author_id, sid, rule, info, case when rule in ('new_account', 'new_member') then mins else tout end, now())
+  on conflict (user_id) do update set server_id = excluded.server_id, rule = excluded.rule, info = excluded.info, minutes = excluded.minutes, at = excluded.at;
+  if rule not in ('rules', 'new_account', 'new_member') then
+    insert into audit_log (server_id, actor_id, action, target_id, details) values (sid, null, 'automod', new.author_id, jsonb_build_object(
+      'rule', rule, 'info', info, 'channel', (select name from channels where id = new.channel_id), 'content', left(new.content, 200), 'timeout', tout));
+  end if;
+  if tout > 0 then
+    update server_members set timeout_until = greatest(coalesce(timeout_until, now()), now() + make_interval(mins => tout))
+     where server_id = sid and user_id = new.author_id;
+  end if;
+  return null; -- message non enregistré
+end $$;
+drop trigger if exists automod_message on public.messages;
+create trigger automod_message before insert on public.messages for each row execute function public.automod_message();
+
+-- Modifier un message ne permet pas de contourner les mots et liens interdits
+create or replace function public.automod_edit() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare sid uuid; hit text[];
+begin
+  if new.content is not distinct from old.content or new.channel_id is null then return new; end if;
+  sid := channel_server(new.channel_id);
+  if sid is null or public.has_perm(sid, 2) or public.has_perm(sid, 128) then return new; end if;
+  hit := public.automod_content((select config from server_automod where server_id = sid), new.content);
+  if hit is not null then
+    raise exception 'AutoMod : %', case hit[1] when 'word' then 'ce message contient un mot interdit sur ce serveur.'
+      when 'link' then 'les liens vers ' || hit[2] || ' ne sont pas autorisés sur ce serveur.' else 'trop de mentions dans ce message.' end;
+  end if;
+  return new;
+end $$;
+drop trigger if exists automod_edit on public.messages;
+create trigger automod_edit before update of content on public.messages for each row execute function public.automod_edit();
+
+-- Pourquoi mon dernier message n'est pas passé
+create or replace function public.automod_reason(sid uuid) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('rule', rule, 'info', info, 'minutes', minutes)
+    from automod_last where user_id = auth.uid() and server_id = sid and at > now() - interval '30 seconds';
+$$;
+
+-- Anti-raid : fin de la protection à la main
+create or replace function public.automod_end_raid(sid uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_moderator(sid) then raise exception 'Permission refusée'; end if;
+  update server_automod set raid_until = null where server_id = sid;
+  perform log_action(sid, 'automod_raid_end', null, '{}');
+end $$;
+
+-- Rejoindre : bannis refusés, et anti-raid (trop d'arrivées d'un coup = portes fermées un moment)
+create or replace function public.join_server(code text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare sid uuid; inv invites%rowtype; c text := lower(trim(code)); am server_automod%rowtype; n int; secs int;
+begin
+  if auth.uid() is null then raise exception 'Non connecté'; end if;
+  select id into sid from servers where invite_code = c;
+  if sid is null then
+    select * into inv from invites where lower(invites.code) = c;
+    if inv.code is null then raise exception 'Code d''invitation invalide'; end if;
+    if inv.expires_at is not null and inv.expires_at < now() then raise exception 'Cette invitation a expiré'; end if;
+    if inv.max_uses is not null and inv.uses >= inv.max_uses then raise exception 'Cette invitation a déjà servi le nombre de fois prévu'; end if;
+    sid := inv.server_id;
+  end if;
+  if exists (select 1 from bans where server_id = sid and user_id = auth.uid()) then
+    raise exception 'Tu as été banni de ce serveur';
+  end if;
+  if exists (select 1 from server_members where server_id = sid and user_id = auth.uid()) then return sid; end if;
+  select * into am from server_automod where server_id = sid;
+  if am.raid_until is not null and am.raid_until > now() then
+    raise exception 'Ce serveur n''accepte pas de nouveaux membres pour le moment (protection anti-raid). Réessaie dans quelques minutes.';
+  end if;
+  insert into server_members (server_id, user_id) values (sid, auth.uid());
+  if inv.code is not null then update invites set uses = uses + 1 where invites.code = inv.code; end if;
+  if coalesce((am.config->'raid'->>'on')::boolean, false) then
+    secs := greatest(10, least(600, coalesce((am.config->'raid'->>'seconds')::int, 60)));
+    select count(*) into n from server_members where server_id = sid and joined_at > now() - make_interval(secs => secs);
+    if n >= greatest(3, coalesce((am.config->'raid'->>'joins')::int, 10)) then
+      update server_automod set raid_until = now() + make_interval(mins => greatest(1, least(1440, coalesce((am.config->'raid'->>'minutes')::int, 15))))
+       where server_id = sid;
+      insert into audit_log (server_id, actor_id, action, target_id, details)
+      values (sid, null, 'automod_raid', null, jsonb_build_object('joins', n, 'seconds', secs, 'minutes', coalesce((am.config->'raid'->>'minutes')::int, 15)));
+    end if;
+  end if;
+  return sid;
+end $$;
+
+-- ----------------------------------------------------------------------
+--  Accueil : message, règles à accepter, questions qui donnent des rôles
+--  onboarding = { on, welcome, rules: ["…"], questions: [{ id, title, multi,
+--                 options: [{ id, label, emoji, role_id }] }] }
+-- ----------------------------------------------------------------------
+alter table public.servers add column if not exists onboarding jsonb;
+do $$ begin
+  alter table public.servers add constraint servers_onboarding_size check (onboarding is null or pg_column_size(onboarding) < 32000);
+exception when duplicate_object then null; end $$;
+alter table public.server_members add column if not exists rules_accepted_at timestamptz;
+
+create or replace function public.complete_onboarding(sid uuid, picks text[]) returns int
+language plpgsql security definer set search_path = public as $$
+declare ob jsonb; opt jsonb; rid uuid; managed uuid[] := '{}'; chosen uuid[] := '{}'; n int := 0;
+begin
+  if not exists (select 1 from server_members where server_id = sid and user_id = auth.uid()) then
+    raise exception 'Tu n''es pas membre de ce serveur';
+  end if;
+  select onboarding into ob from servers where id = sid;
+  for opt in select o from jsonb_array_elements(coalesce(ob->'questions', '[]'::jsonb)) q, jsonb_array_elements(coalesce(q->'options', '[]'::jsonb)) o loop
+    begin rid := (opt->>'role_id')::uuid; exception when others then rid := null; end;
+    if rid is null or not public.self_assignable_role(rid, sid) then continue; end if;
+    managed := managed || rid;
+    if (opt->>'id') = any(coalesce(picks, '{}')) then chosen := chosen || rid; end if;
+  end loop;
+  perform set_config('midcord.quiet', '1', true); -- pas dans le journal de modération
+  delete from member_roles where server_id = sid and user_id = auth.uid() and role_id = any(managed) and not (role_id = any(chosen));
+  insert into member_roles (server_id, user_id, role_id) select sid, auth.uid(), r from unnest(chosen) r on conflict do nothing;
+  get diagnostics n = row_count;
+  perform set_config('midcord.quiet', '', true);
+  update server_members set rules_accepted_at = coalesce(rules_accepted_at, now()) where server_id = sid and user_id = auth.uid();
+  return n;
+end $$;
+
+-- ----------------------------------------------------------------------
+--  Rôles par réaction : réagir avec l'émoji donne le rôle, retirer la réaction le retire
+-- ----------------------------------------------------------------------
+create table if not exists public.reaction_roles (
+  message_id uuid not null references public.messages (id) on delete cascade,
+  emoji      text not null check (char_length(emoji) between 1 and 64),
+  role_id    uuid not null references public.roles (id) on delete cascade,
+  server_id  uuid not null references public.servers (id) on delete cascade,
+  primary key (message_id, emoji)
+);
+create index if not exists reaction_roles_server on public.reaction_roles (server_id);
+
+create or replace function public.on_reaction_role() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare rr reaction_roles%rowtype;
+begin
+  if tg_op = 'INSERT' then
+    select * into rr from reaction_roles where message_id = new.message_id and emoji = new.emoji;
+  else
+    if not exists (select 1 from messages where id = old.message_id) then return null; end if; -- message supprimé : on garde les rôles
+    select * into rr from reaction_roles where message_id = old.message_id and emoji = old.emoji;
+  end if;
+  if rr.role_id is null or not public.self_assignable_role(rr.role_id, rr.server_id) then return null; end if;
+  perform set_config('midcord.quiet', '1', true);
+  if tg_op = 'INSERT' then
+    if exists (select 1 from server_members where server_id = rr.server_id and user_id = new.user_id) then
+      insert into member_roles (server_id, user_id, role_id) values (rr.server_id, new.user_id, rr.role_id) on conflict do nothing;
+    end if;
+  else
+    delete from member_roles where user_id = old.user_id and role_id = rr.role_id;
+  end if;
+  perform set_config('midcord.quiet', '', true);
+  return null;
+end $$;
+drop trigger if exists reaction_role on public.reactions;
+create trigger reaction_role after insert or delete on public.reactions for each row execute function public.on_reaction_role();
+
+-- ----------------------------------------------------------------------
+--  Règles de sécurité version 1.8
+-- ----------------------------------------------------------------------
+alter table public.server_automod enable row level security;
+alter table public.automod_last   enable row level security;
+alter table public.reaction_roles enable row level security;
+
+drop policy if exists automod_select on public.server_automod;
+create policy automod_select on public.server_automod for select to authenticated using (public.is_moderator(server_id));
+drop policy if exists automod_insert on public.server_automod;
+create policy automod_insert on public.server_automod for insert to authenticated
+  with check (public.has_perm(server_id, 2) and raid_until is null);
+drop policy if exists automod_update on public.server_automod;
+create policy automod_update on public.server_automod for update to authenticated
+  using (public.has_perm(server_id, 2)) with check (public.has_perm(server_id, 2));
+
+drop policy if exists automod_last_select on public.automod_last;
+create policy automod_last_select on public.automod_last for select to authenticated using (user_id = auth.uid());
+
+drop policy if exists rr_select on public.reaction_roles;
+create policy rr_select on public.reaction_roles for select to authenticated using (public.is_server_member(server_id));
+drop policy if exists rr_insert on public.reaction_roles;
+create policy rr_insert on public.reaction_roles for insert to authenticated with check (
+  public.has_perm(server_id, 4) and public.can_manage_role(role_id) and public.self_assignable_role(role_id, server_id)
+  and public.server_of_message(message_id) = server_id
+);
+drop policy if exists rr_delete on public.reaction_roles;
+create policy rr_delete on public.reaction_roles for delete to authenticated using (public.has_perm(server_id, 4));
+
+grant select, insert, update on public.server_automod to authenticated;
+revoke update on public.server_automod from authenticated;
+grant update (config, updated_at) on public.server_automod to authenticated;
+grant select on public.automod_last to authenticated;
+grant select, insert, delete on public.reaction_roles to authenticated;
+grant update (name, icon_url, description, banner_url, banner_color, default_permissions, bot_settings, onboarding) on public.servers to authenticated;
+grant execute on function public.complete_onboarding(uuid, text[]) to authenticated;
+grant execute on function public.automod_reason(uuid) to authenticated;
+grant execute on function public.automod_end_raid(uuid) to authenticated;
+grant execute on function public.join_server(text) to authenticated;
+revoke execute on function public.automod_message() from public, anon, authenticated;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['reaction_roles'] loop
+    if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;

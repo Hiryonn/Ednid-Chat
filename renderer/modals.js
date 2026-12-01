@@ -236,18 +236,18 @@ function openAddServer() {
     h('button', { class: 'choice', type: 'button', onclick: create }, h('div', { class: 'choice-ico' }, icon('plus', 24)), h('div', null, h('strong', null, 'Créer mon serveur'), h('small', null, 'Pour toi et tes amis')), icon('chevron', 18)),
     h('div', { class: 'or' }, 'ou'),
     h('button', { class: 'choice', type: 'button', onclick: join }, h('div', { class: 'choice-ico' }, icon('link', 24)), h('div', null, h('strong', null, 'Rejoindre un serveur'), h('small', null, "Avec un code d'invitation")), icon('chevron', 18)));
-  const create = () => {
-    close();
-    const name = h('input', { class: 'input', value: `Le serveur de ${S.me.display_name || S.me.username}`, maxlength: 60 });
+  const create = () => { close(); openTemplatePicker(createWith); };
+  const createWith = template => {
+    const name = h('input', { class: 'input', value: template && template.id === 'file' ? template.name : `Le serveur de ${S.me.display_name || S.me.username}`, maxlength: 60 });
     const pic = imagePicker(null, 'Icône');
     const err = formError();
     openModal({
       title: 'Personnalise ton serveur', subtitle: 'Donne-lui un nom et une icône. Tu pourras les changer plus tard.', cls: 'small',
       body: h('div', { class: 'stack center' }, pic.el, h('label', null, 'Nom du serveur'), name, err),
-      actions: [{ label: 'Retour', kind: 'ghost', onClick: () => { openAddServer(); } }, { label: 'Créer', submit: true, onClick: async () => {
+      actions: [{ label: 'Retour', kind: 'ghost', onClick: () => { openTemplatePicker(createWith); } }, { label: 'Créer', submit: true, onClick: async () => {
         const v = name.value.trim();
         if (!v) { err.textContent = 'Donne un nom au serveur.'; return false; }
-        try { await createServer(v, pic.file); } catch (ex) { err.textContent = friendlyError(ex); return false; }
+        try { await createServer(v, pic.file, template && template.id !== 'blank' ? template : null); } catch (ex) { err.textContent = friendlyError(ex); return false; }
       } }],
     });
   };
@@ -284,6 +284,7 @@ function openServerMenu(s, anchor) {
   openPopover(anchor, menu([
     can(sid, P.CREATE_INVITE) && { label: 'Inviter des amis', icon: 'users', onClick: () => openInvite(s) },
     S.v15 && { label: 'Évènements', icon: 'calendar', onClick: () => openEvents(sid) },
+    S.v18 && s.onboarding && s.onboarding.on && { label: 'Règles et rôles', icon: 'shield', onClick: () => openOnboarding(sid, true) },
     { label: 'Marquer comme lu', icon: 'check', onClick: () => markServerRead(sid) },
     { label: 'Notifications', icon: 'bell', onClick: () => openNotifSettings({ id: sid, name: s.name, server: true }) },
     { label: anyAdmin ? 'Paramètres du serveur' : 'Membres du serveur', icon: 'settings', onClick: () => openServerSettings(s) },
@@ -446,6 +447,7 @@ function openLightbox(a) {
 function showScreenPicker(list) {
   let chosen = list.find(s => s.screen) || list[0];
   let audio = true;
+  let quality = settings.streamQuality === 'net' ? 'net' : 'fluide';
   let tab = 'screen';
   let answered = false;
   const grid = h('div', { class: 'screen-grid' });
@@ -454,6 +456,9 @@ function showScreenPicker(list) {
     tabs.replaceChildren(
       h('button', { type: 'button', class: 'tab' + (tab === 'screen' ? ' active' : ''), onclick: () => { tab = 'screen'; draw(); } }, 'Écrans'),
       h('button', { type: 'button', class: 'tab' + (tab === 'window' ? ' active' : ''), onclick: () => { tab = 'window'; draw(); } }, 'Fenêtres'));
+    hint.hidden = tab !== 'window';
+    qualRow.replaceChildren(...[['fluide', 'Fluide', 'Jeux et vidéos · 720p 30 i/s'], ['net', 'Net', 'Texte et code · 1080p 15 i/s']].map(([k, label, desc]) =>
+      h('button', { type: 'button', class: 'tab' + (quality === k ? ' active' : ''), title: desc, onclick: () => { quality = k; draw(); } }, label, h('small', { class: 'muted' }, ' · ' + desc))));
     grid.replaceChildren(...list.filter(s => (tab === 'screen') === s.screen).map(s => h('button', {
       type: 'button',
       class: 'screen-opt' + (chosen && chosen.id === s.id ? ' active' : ''),
@@ -465,14 +470,21 @@ function showScreenPicker(list) {
   };
   const finish = ok => {
     answered = true;
+    if (ok && chosen) {
+      settings.streamQuality = quality;
+      saveSettings();
+      if (S.voice?.room) S.voice.room.streamQuality = quality;
+    }
     window.ednid?.screenPicked(ok && chosen ? { id: chosen.id, audio } : null);
     close();
   };
+  const qualRow = h('div', { class: 'tabs-row' });
+  const hint = h('p', { class: 'muted small' }, "Jeu en plein écran : partage plutôt l'écran entier, c'est plus stable que la fenêtre du jeu.");
   const audioBox = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: true, onchange: e => { audio = e.target.checked; } }), "Partager aussi le son de l'ordinateur");
   draw();
   const close = openModal({
     title: "Partager ton écran", cls: 'wide',
-    body: h('div', { class: 'stack' }, tabs, grid, audioBox),
+    body: h('div', { class: 'stack' }, tabs, grid, hint, h('label', null, 'Qualité'), qualRow, audioBox),
     onClose: () => { if (!answered) window.ednid?.screenPicked(null); },
     actions: [{ label: 'Annuler', kind: 'ghost', onClick: () => { finish(false); } }, { label: 'Partager', submit: true, onClick: () => { finish(true); } }],
   });

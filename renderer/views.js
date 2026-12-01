@@ -476,6 +476,11 @@ function renderStage() {
     grid._ro.observe(grid);
   }
   renderStageControls();
+  // Mini-jeux : la zone de jeu suit la scène (recréée si on revient dans le salon)
+  if (typeof gAskSync === 'function') {
+    gAskSync();
+    if (GS.cur && !GS.panelHidden && !stage.querySelector('.game-area')) renderGameArea();
+  }
 }
 
 /* Regarder / arrêter de regarder un stream */
@@ -516,7 +521,13 @@ function renderStageControls() {
     tip(h('button', { class: 'round-btn' + (deaf ? ' off' : ''), onclick: toggleDeafen }, icon(deaf ? 'headphonesOff' : 'headphones', 22)), deaf ? 'Réactiver le son' : 'Sourdine'),
     tip(h('button', { class: 'round-btn' + (r.cam ? ' active' : ''), onclick: toggleCamera, disabled: S.voice.connecting || S.camBusy }, icon(r.cam ? 'video' : 'videoOff', 22)), S.camBusy ? 'Un instant…' : r.cam ? 'Couper la caméra' : 'Activer la caméra'),
     tip(h('button', { class: 'round-btn' + (r.screen ? ' active' : ''), onclick: toggleScreen, disabled: S.voice.connecting }, icon('screen', 22)), r.screen ? 'Arrêter le partage' : "Partager l'écran"),
+    typeof gameStageButton === 'function' ? gameStageButton() : null,
     tip(h('button', { class: 'round-btn hangup', onclick: () => leaveVoice() }, icon('hangup', 22)), 'Quitter'));
+  // « Regarder avec » / « Écouter avec » des gens du salon (games.js)
+  const stage = bar.closest('.stage');
+  stage?.querySelector('.stage-together')?.remove();
+  const together = typeof stageActivityBar === 'function' ? stageActivityBar() : null;
+  if (together && stage) stage.insertBefore(together, bar);
 }
 
 /* ------------------------------ Chat ---------------------------------- */
@@ -671,7 +682,7 @@ function messageEl(m, compact, names) {
   if (m.attachments && m.attachments.length) bodyEl.append(h('div', { class: 'attachments' }, m.attachments.map(attachmentEl)));
   if (m.embeds) { const we = webhookEmbedsEl(m); if (we) bodyEl.append(we); }
   if (m.content && !m.pending) { const lp = linkPreviewsEl(m); if (lp) bodyEl.append(lp); }
-  if (m.failed) bodyEl.append(h('div', { class: 'msg-failed' }, "Échec de l'envoi."));
+  if (m.failed) bodyEl.append(h('div', { class: 'msg-failed' }, m.blocked || "Échec de l'envoi."));
   const reacts = S.reactions.get(m.id);
   const canReact = !sid || (can(sid, P.REACT) && !timedOutUntil(sid));
   const react = (emo, sup) => toggleReaction(m, emo, sup);
@@ -689,6 +700,8 @@ function messageEl(m, compact, names) {
       return tip(btn, `${names.slice(0, 6).join(', ')}${names.length > 6 ? '…' : ''} ${names.length > 1 ? 'ont' : 'a'} ${sup ? 'super-réagi' : 'réagi'} avec ${emojiLabel(emo)}`);
     }), canReact ? tip(h('button', { class: 'reaction add', onclick: e => openEmojiPicker(e.currentTarget, react, { superToggle: true }) }, icon('smile', 16)), 'Ajouter une réaction') : null));
   }
+  const rrEl = typeof reactionRolesEl === 'function' ? reactionRolesEl(m, sid) : null; // rôles par réaction
+  if (rrEl) bodyEl.append(rrEl);
   const chip = threadChipEl(m);
   if (chip) bodyEl.append(chip);
   row.append(bodyEl);
@@ -707,6 +720,7 @@ function messageEl(m, compact, names) {
       tip(h('button', { onclick: () => startReply(m) }, icon('reply', 16)), 'Répondre'),
       canThread ? tip(h('button', { onclick: () => openCreateThread(ch, m) }, icon('forum', 16)), 'Créer un fil') : null,
       canPin ? tip(h('button', { onclick: () => setPinned(m, !m.pinned) }, icon('pin', 16)), m.pinned ? 'Désépingler' : 'Épingler') : null,
+      S.v18 && ch && ch.kind !== 'forum' && can(sid, P.MANAGE_ROLES) ? tip(h('button', { onclick: () => openReactionRoles(m, sid) }, icon('shield', 16)), 'Rôles par réaction') : null,
       mine && !xp && !m.bot && !m.poll ? tip(h('button', { onclick: () => startEdit(m, el) }, icon('edit', 16)), 'Modifier') : null,
       mine || modo ? tip(h('button', { class: 'danger', onclick: e => e.shiftKey ? deleteMessage(m) : confirmDelete(m) }, icon('trash', 16)), 'Supprimer (Maj+clic : sans confirmation)') : null));
   }
@@ -874,6 +888,7 @@ function refreshComposerState() {
   if (sid) {
     const to = timedOutUntil(sid);
     if (to) msg = `Tu es exclu temporairement de ce serveur jusqu’à ${to.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}${to.toDateString() !== new Date().toDateString() ? ' le ' + to.toLocaleDateString('fr-FR') : ''}.`;
+    else if (typeof mustAcceptRules === 'function' && mustAcceptRules(sid)) msg = 'Accepte les règles du serveur pour écrire ici. (clique pour les lire)';
     else if (!can(sid, P.SEND)) msg = "Tu n'as pas la permission d'envoyer des messages dans ce salon.";
     else if (c.kind === 'announcement' && !can(sid, P.ANNOUNCE)) msg = 'Seuls les membres qui ont « Publier des annonces » écrivent ici. Tu peux suivre ce salon depuis un de tes serveurs.';
     else if (post && post.locked && !can(sid, P.MANAGE_MESSAGES)) msg = 'Cette publication est verrouillée : on ne peut plus y répondre.';
@@ -883,6 +898,8 @@ function refreshComposerState() {
   }
   block.textContent = msg;
   block.style.display = msg ? '' : 'none';
+  block.classList.toggle('clickable', !!(sid && typeof mustAcceptRules === 'function' && mustAcceptRules(sid)));
+  block.onclick = block.classList.contains('clickable') ? () => openOnboarding(sid, true) : null;
   boxEl.style.display = msg ? 'none' : '';
 }
 
