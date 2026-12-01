@@ -130,7 +130,7 @@ function nameplateBg(id) {
   return npCache.get(id);
 }
 /* Ajoute le décor derrière une ligne (MP, membres, amis, panneau du bas) */
-/* Nameplate d'un profil : importée (Better Midcord Studio) ou de la collection */
+/* Nameplate d'un profil : importée (appli Better Midcord) ou de la collection */
 function nameplateBgOf(p) {
   if (!p) return null;
   if (validCustomUrl(p.custom_nameplate)) return `url("${p.custom_nameplate}")`;
@@ -197,7 +197,7 @@ function frameBg(id) {
 }
 
 /* =====================================================================
- *  Midcord 1.7 — cadres et nameplates importés (Better Midcord Studio)
+ *  Midcord 1.7 — cadres et nameplates importés (appli Better Midcord)
  *  Le fichier .mcframe / .mcplate est vérifié, nettoyé, puis mis en ligne
  *  avec ton profil : tout le monde voit ta création sur toi.
  * ===================================================================== */
@@ -239,10 +239,10 @@ function importCosmetic(kind) {
       try {
         if (f.size > 4 * 1024 * 1024) throw new Error('Fichier trop gros (4 Mo maximum).');
         let j;
-        try { j = JSON.parse(await f.text()); } catch { throw new Error(`Ce fichier n’est pas ${kind === 'frame' ? 'un cadre' : 'une nameplate'} de Better Midcord Studio.`); }
+        try { j = JSON.parse(await f.text()); } catch { throw new Error(`Ce fichier n’est pas ${kind === 'frame' ? 'un cadre' : 'une nameplate'} de l’appli Better Midcord.`); }
         if (!j || j.format !== CUSTOM_FORMATS[kind]) {
           if (j && j.format === CUSTOM_FORMATS[kind === 'frame' ? 'plate' : 'frame']) throw new Error(kind === 'frame' ? 'C’est une nameplate : utilise « Importer une nameplate ».' : 'C’est un cadre : utilise « Importer un cadre ».');
-          throw new Error(`Ce fichier n’est pas ${kind === 'frame' ? 'un cadre' : 'une nameplate'} de Better Midcord Studio.`);
+          throw new Error(`Ce fichier n’est pas ${kind === 'frame' ? 'un cadre' : 'une nameplate'} de l’appli Better Midcord.`);
         }
         let blob, ext;
         const m = /^data:image\/(png|gif|webp|jpeg);base64,([a-z0-9+/=]+)$/i.exec(j.image || '');

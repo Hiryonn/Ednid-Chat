@@ -252,7 +252,7 @@ function nitroProfileEditor(me, onChange) {
   const color = (key) => h('input', { type: 'color', value: state[key], oninput: e => { state[key] = e.target.value; onChange(); } });
   const sw = (key, label, desc) => h('label', { class: 'toggle-row' }, h('div', null, h('strong', null, label), desc ? h('small', null, desc) : null),
     h('input', { type: 'checkbox', class: 'switch', checked: state[key], onchange: e => { state[key] = e.target.checked; changed(); } }));
-  /* Ligne « Importer » (fichiers de Better Midcord Studio) */
+  /* Ligne « Importer » (fichiers de l’appli Better Midcord) */
   const customRow = kind => {
     const key = kind === 'frame' ? 'cf' : 'cp', nameKey = kind === 'frame' ? 'cfName' : 'cpName';
     const url = state[key];
@@ -264,7 +264,7 @@ function nitroProfileEditor(me, onChange) {
       url ? sample : h('div', { class: 'custom-ico' }, icon('upload', 18)),
       h('div', { class: 'grow' },
         h('strong', null, url ? (state[nameKey] || (kind === 'frame' ? 'Cadre importé' : 'Nameplate importée')) : (kind === 'frame' ? 'Ton propre cadre' : 'Ta propre nameplate')),
-        h('small', null, url ? 'Importé depuis un fichier · visible par tout le monde' : `Un fichier ${kind === 'frame' ? '.mcframe' : '.mcplate'} créé avec Better Midcord Studio (dans le launcher) ou reçu d’un ami.`)),
+        h('small', null, url ? 'Importé depuis un fichier · visible par tout le monde' : `Un fichier ${kind === 'frame' ? '.mcframe' : '.mcplate'} créé avec l’appli Better Midcord (dans le launcher) ou reçu d’un ami.`)),
       url ? h('button', { type: 'button', class: 'btn small ghost', onclick: () => { state[key] = ''; changed(); } }, 'Retirer') : null,
       h('button', { type: 'button', class: 'btn small', disabled: busy, onclick: async () => {
         state.busy = kind; draw();
