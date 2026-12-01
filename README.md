@@ -11,6 +11,7 @@ Messagerie façon Discord pour la suite Ednid Factory : serveurs, salons texte e
 - **Rôles et permissions** : rôles colorés, affichés séparément dans la liste des membres, 15 permissions (administrateur, gérer le serveur / les rôles / les salons / les messages, expulser, bannir, exclure temporairement, inviter, écrire, joindre des fichiers, réagir, vocal, @everyone, pseudo). Hiérarchie : on ne gère que les rôles et membres en dessous de soi.
 - **Modération** : expulsion, bannissement avec raison (et levée), exclusion temporaire, invitations temporaires ou à usage limité.
 - **Messages** : réactions émoji, messages épinglés, recherche dans le salon, en temps réel, mise en forme (`**gras**`, `*italique*`, `__souligné__`, `~~barré~~`, `` `code` ``, blocs de code, `> citation`, `||spoiler||`), liens, mentions `@pseudo` et `@everyone`, réponses, modification, suppression, « … est en train d'écrire ».
+- **Échappements** : `\*`, `\_`, `\|`… affichent le caractère tel quel.
 - **Écrire comme sur Discord** : sélectionne du texte pour la barre de mise en forme (gras, italique, souligné, barré, code, bloc de code, spoiler, citation) ou Ctrl+B / I / U / E ; titres `#`, `##`, `###`, petit texte `-#`, listes `-` et `1.`, citations `>` et `>>>`, liens masqués `[texte](https://…)`. Tape `@` pour mentionner un membre, `#` pour un salon et `:` pour un émoji de serveur (flèches + Entrée ou Tab).
 - **Fichiers** : images, vidéos, sons et tout fichier jusqu'à 50 Mo (bouton +, glisser-déposer ou coller une capture) ; images et vidéos marquables en **spoiler** (bouton ▒ avant l'envoi).
 - **Amis** : demandes par nom d'utilisateur, acceptation, liste en ligne, messages privés.
@@ -32,6 +33,34 @@ Messagerie façon Discord pour la suite Ednid Factory : serveurs, salons texte e
   - **super réactions** animées (bouton étincelles ou case « Super réaction » du sélecteur) ;
   - **profils personnalisés** : thème de profil en deux couleurs, 8 décorations d'avatar animées, style du nom (couleur, dégradé, lueur, scintillement), avatar et bannière animés (GIF).
 - **Activité Ednid Factory** : ce que tes amis font dans les logiciels Ednid Factory (« Édite la carte 3 », « Écoute … », « Joue à … ») s'affiche dans la liste d'amis, les messages privés, la liste des membres et la carte de profil, avec un bouton **Rejoindre** pour les jeux qui le permettent et **Profil Ednid Factory**. Nécessite le launcher Ednid Factory et son fichier `supabase/launcher.sql` lancé dans le même projet Supabase ; sinon, rien ne change. Code : `renderer/launcher.js`.
+
+## Better Midcord (thèmes et plugins)
+
+Comme BetterDiscord, mais intégré : **Paramètres → Better Midcord → Thèmes et plugins**.
+
+- **Thèmes** : 7 fournis (OLED, Clair, Verre, Néon, Forêt, Sakura, Océan), cumulables. Un thème est un fichier `.theme.css` à déposer dans `%APPDATA%\Ednid Chat\themes` (bouton « Ouvrir le dossier ») : il s'applique tout seul et se recharge à chaque enregistrement.
+- **CSS perso** : zone d'édition appliquée en direct, par-dessus les thèmes. Variables : `--bg-0` à `--bg-4`, `--text`, `--text-2`, `--muted`, `--msg-text`, `--accent`, `--line`, `--radius`.
+- **Plugins** : 5 fournis (Journal des messages supprimés et modifiés, Heure exacte, Commandes fun `/shrug /roll /coin /8ball…`, Compteur de caractères, Lecteur vocal). Un plugin est un fichier `.plugin.js` dans `%APPDATA%\Ednid Chat\plugins`, rechargé à chaud. « Créer un exemple » écrit un plugin commenté à modifier.
+
+En-tête d'un thème ou d'un plugin :
+
+```js
+/**
+ * @name Mon plugin
+ * @description Ce qu'il fait
+ * @author Moi
+ * @version 1.0.0
+ */
+module.exports = class {
+  start() {
+    Midcord.commands.add('bonjour', 'Dit bonjour', args => '👋 Bonjour ' + (args || 'tout le monde') + ' !');
+    Midcord.on('message', m => console.log(m.content));
+  }
+  stop() {} // tout ce qui est ajouté avec Midcord.* est retiré automatiquement
+};
+```
+
+API `Midcord` : `toast`, `me`, `profile`, `displayName`, `current`, `messages`, `send`, `refresh`, `on('message' | 'messageUpdate' | 'messageDelete' | 'render' | 'navigate')`, `commands.add`, `composer.addButton`, `css.inject`, `data.get/set`, `ui.h / icon / openModal / markdown`. La liste complète est dans l'onglet Plugins (« Écrire un plugin »). Un plugin peut tout faire avec ton compte : Midcord demande confirmation avant d'activer un plugin qui n'est pas fourni.
 
 ## Mettre à jour la base (version 1.3)
 

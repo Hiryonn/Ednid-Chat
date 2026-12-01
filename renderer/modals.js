@@ -500,6 +500,8 @@ function openSettings(startTab = 'profile') {
       item('profile', 'Mon profil'), item('account', 'Mon compte'), item('servers', 'Profils de serveur'),
       h('div', { class: 'set-cat sub' }, 'Appli'),
       item('voice', 'Voix et vidéo'), item('appearance', 'Apparence'), item('notif', 'Notifications'),
+      h('div', { class: 'set-cat sub' }, 'Better Midcord'),
+      item('better', 'Thèmes et plugins'),
       h('div', { class: 'menu-sep' }),
       h('button', { type: 'button', class: 'set-item danger', onclick: async () => { if (await confirmModal('Déconnexion', 'Te déconnecter de Midcord ?', 'Se déconnecter', true)) logout(); } }, 'Se déconnecter'),
       h('div', { class: 'set-version', id: 'set-version' }));
@@ -510,6 +512,7 @@ function openSettings(startTab = 'profile') {
     if (tab === 'voice') drawVoice();
     if (tab === 'notif') drawNotif();
     if (tab === 'appearance') drawAppearancePane(pane);
+    if (tab === 'better') drawBetterPane(pane);
   };
 
   /* Profil : avatar, bannière, couleur, nom, pronoms, statut, bio + aperçu en direct */

@@ -269,7 +269,7 @@ label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spa
 .author { font-weight: 600; cursor: pointer; }
 .author:hover { text-decoration: underline; }
 .time { font-size: 12px; color: var(--muted); }
-.msg-content { line-height: 1.45; word-wrap: break-word; overflow-wrap: anywhere; color: #dfe0e6; }
+.msg-content { line-height: 1.45; word-wrap: break-word; overflow-wrap: anywhere; color: var(--msg-text, #dfe0e6); }
 .msg-content.jumbo { font-size: 44px; line-height: 1.2; }
 .edited { font-size: 11px; color: var(--muted); }
 .msg-failed { color: #ff8a8c; font-size: 12px; }
@@ -983,3 +983,20 @@ h3.clickable:hover { text-decoration: underline; }
 .um-check input { accent-color: var(--red); }
 .local-mute { color: var(--red); display: inline-flex; position: relative; }
 .local-mute::after { content: ''; position: absolute; left: -1px; right: -1px; top: 50%; height: 2px; background: var(--red); transform: rotate(-45deg); }
+
+/* Better Midcord */
+.bm-tools { flex-wrap: wrap; }
+.bm-list { display: flex; flex-direction: column; gap: 8px; }
+.bm-card { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 10px; background: var(--bg-1); border: 1px solid var(--line); }
+.bm-card.on { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+.bm-card.error { border-color: var(--red); }
+.bm-swatch, .bm-ico { width: 44px; height: 44px; border-radius: 10px; flex-shrink: 0; border: 1px solid var(--line); }
+.bm-ico { display: flex; align-items: center; justify-content: center; background: var(--bg-3); color: var(--accent-2); }
+.bm-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.bm-badge { font-size: 10px; font-weight: 800; text-transform: uppercase; padding: 1px 6px; border-radius: 4px; background: var(--bg-3); color: var(--muted); }
+.bm-badge.on { background: rgba(35, 165, 90, .2); color: #8be0ad; }
+.bm-err { color: var(--red); font-size: 12px; margin-top: 2px; }
+.bm-css { font-family: Consolas, monospace; font-size: 13px; min-height: 320px; resize: vertical; tab-size: 2; white-space: pre; }
+.bm-doc summary { cursor: pointer; font-weight: 700; margin: 6px 0; }
+.bm-doc pre { font-size: 12px; white-space: pre-wrap; }
+.bm-slot { display: contents; }

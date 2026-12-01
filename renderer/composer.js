@@ -128,7 +128,7 @@ function attachAutocomplete(ta, comp) {
   };
   const draw = () => {
     pop.replaceChildren(
-      h('div', { class: 'ac-title' }, range.trigger === '@' ? 'Membres' : range.trigger === '#' ? 'Salons' : 'Émojis'),
+      h('div', { class: 'ac-title' }, range.trigger === '@' ? 'Membres' : range.trigger === '#' ? 'Salons' : range.trigger === '/' ? 'Commandes' : 'Émojis'),
       ...items.map((it, i) => h('button', { type: 'button', class: 'ac-item' + (i === index ? ' active' : ''),
         onmousedown: e => { e.preventDefault(); choose(i); }, onmouseenter: () => { index = i; draw(); } }, it.node)));
   };
@@ -136,6 +136,18 @@ function attachAutocomplete(ta, comp) {
     const pos = ta.selectionStart;
     if (pos !== ta.selectionEnd) return close();
     const before = ta.value.slice(0, pos);
+    // Commandes des plugins : « / » au début du message
+    const slash = /^\/([a-z0-9_-]{0,32})$/i.exec(before);
+    if (slash && BM.commands.size) {
+      const q = slash[1].toLowerCase();
+      items = [...BM.commands.values()].filter(c => c.name.startsWith(q)).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 10)
+        .map(c => ({ insert: '/' + c.name + ' ', node: [h('span', { class: 'ac-ico' }, '/'), h('strong', null, c.name), h('span', { class: 'muted small' }, c.description)] }));
+      if (!items.length) return close();
+      range = { start: 0, end: pos, trigger: '/' };
+      index = Math.min(index, items.length - 1);
+      pop.classList.remove('hidden');
+      return draw();
+    }
     const m = /(^|[\s(])([@#:])([^\s@#:]{0,32})$/.exec(before);
     if (!m) return close();
     const sid = currentServerId();

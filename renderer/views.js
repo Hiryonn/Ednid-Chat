@@ -690,6 +690,7 @@ function messageEl(m, compact, names) {
       mine && !xp ? tip(h('button', { onclick: () => startEdit(m, el) }, icon('edit', 16)), 'Modifier') : null,
       mine || modo ? tip(h('button', { class: 'danger', onclick: e => e.shiftKey ? deleteMessage(m) : confirmDelete(m) }, icon('trash', 16)), 'Supprimer (Maj+clic : sans confirmation)') : null));
   }
+  bmRender(el, m); // plugins Better Midcord
   return el;
 }
 
@@ -778,10 +779,19 @@ function buildComposer(key, placeholder) {
   const fileInput = h('input', { type: 'file', multiple: true, hidden: true });
   fileInput.addEventListener('change', () => { addFiles([...fileInput.files]); fileInput.value = ''; });
 
-  const send = () => {
+  const send = async () => {
     const text = ta.value.trim();
     const files = S.pendingFiles.slice();
     if (!text && !files.length) return;
+    // Commandes /nom des plugins Better Midcord
+    if (text.startsWith('/') && !files.length && BM.commands.size) {
+      const ctx = composerCtx(ta, key);
+      ta.value = '';
+      autosize(ta);
+      if (await bmRunCommand(text, ctx)) return;
+      ta.value = text;
+      autosize(ta);
+    }
     if (text.length > 4000) return toast('Message trop long (4000 caractères maximum).', 'error');
     const reply = S.replyTo ? S.replyTo.id : null;
     ta.value = '';
@@ -820,7 +830,7 @@ function buildComposer(key, placeholder) {
     h('div', { class: 'composer-extras' }),
     h('div', { class: 'composer-box' },
       tip(h('button', { class: 'icon-btn attach', onclick: () => fileInput.click() }, icon('plus', 20)), 'Envoyer un fichier'),
-      ta, stickerBtn, emojiBtn, fileInput),
+      ta, h('span', { class: 'bm-slot' }, composerButtons(ta, key)), stickerBtn, emojiBtn, fileInput),
     h('div', { class: 'composer-block' }));
   attachAutocomplete(ta, comp);
   attachFormatting(ta, comp.querySelector('.composer-box'));

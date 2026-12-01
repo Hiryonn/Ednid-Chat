@@ -237,6 +237,7 @@ async function startApp(session) {
   subscribeDb();
   startPresence();
   startLauncherActivity().catch(() => {}); // activité Ednid Factory des amis (renderer/launcher.js)
+  bmInit().catch(err => console.warn('Better Midcord', err)); // thèmes et plugins (renderer/better.js)
   if (window.ednid) window.ednid.onScreenPick(list => showScreenPicker(list));
 
   window.addEventListener('focus', () => { clearUnread(currentKey()); renderRail(); renderSidebar(); });
@@ -653,6 +654,9 @@ async function onMessageChange(payload) {
   if (payload.eventType === 'DELETE') {
     const id = payload.old && payload.old.id;
     if (!id) return;
+    const gone = findMessage(id);
+    // Un plugin (Journal des messages) peut garder le message à l'écran
+    if (gone && bmEmit('messageDelete', gone)) { refreshMessages(); return; }
     for (const b of S.messages.values()) b.list = b.list.filter(x => x.id !== id);
     refreshMessages();
     return;
@@ -667,12 +671,13 @@ async function onMessageChange(payload) {
   const b = S.messages.get(key);
   if (b) {
     const i = b.list.findIndex(x => x.id === m.id);
-    if (i >= 0) b.list[i] = m;
+    if (i >= 0) { if (payload.eventType === 'UPDATE') bmEmit('messageUpdate', b.list[i], m); b.list[i] = m; }
     else if (payload.eventType === 'INSERT') b.list.push(m);
   }
   if (payload.eventType !== 'INSERT') { if (key === currentKey()) refreshMessages(); return; }
 
   stopTyping(m.author_id);
+  bmEmit('message', m);
   if (key === currentKey()) refreshMessages();
   if (m.thread_id) {
     const t = threadById(m.thread_id);
@@ -988,6 +993,7 @@ async function openDm(userId) {
 /* ------------------------------ Navigation ---------------------------- */
 function go(view) {
   S.view = view;
+  setTimeout(() => bmEmit('navigate', { ...view }), 0);
   S.search = null;
   S.replyTo = null;
   S.pendingFiles = [];

@@ -1,6 +1,7 @@
 'use strict';
 const { app, BrowserWindow, session, desktopCapturer, ipcMain, shell, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
+const fs = require('fs');
 
 let win = null;
 let tray = null;
@@ -142,9 +143,56 @@ app.whenReady().then(() => {
     }
   });
 
+  setupBetterMidcord();
   createWindow();
   createTray();
 });
+
+/* Better Midcord : dossiers des thèmes et des plugins, rechargés à chaud */
+const BM_EXT = { themes: '.theme.css', plugins: '.plugin.js' };
+function bmDir(kind) {
+  const dir = path.join(app.getPath('userData'), kind);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+function bmFile(kind, file) {
+  if (!BM_EXT[kind]) throw new Error('Type inconnu');
+  const name = path.basename(String(file || ''));
+  if (!name.endsWith(BM_EXT[kind]) || !/^[\w .()\-]{1,120}$/.test(name)) throw new Error('Nom de fichier refusé');
+  return path.join(bmDir(kind), name);
+}
+function setupBetterMidcord() {
+  ipcMain.handle('bm-list', (_e, kind) => {
+    if (!BM_EXT[kind]) return [];
+    const dir = bmDir(kind);
+    return fs.readdirSync(dir).filter(f => f.endsWith(BM_EXT[kind])).slice(0, 200).map(file => {
+      try {
+        const p = path.join(dir, file);
+        if (fs.statSync(p).size > 2 * 1024 * 1024) return null;
+        return { file, content: fs.readFileSync(p, 'utf8') };
+      } catch { return null; }
+    }).filter(Boolean);
+  });
+  ipcMain.handle('bm-save', (_e, kind, file, content) => {
+    if (String(content || '').length > 2 * 1024 * 1024) throw new Error('Fichier trop gros');
+    fs.writeFileSync(bmFile(kind, file), String(content || ''), 'utf8');
+    return true;
+  });
+  ipcMain.handle('bm-delete', (_e, kind, file) => {
+    try { fs.unlinkSync(bmFile(kind, file)); } catch { /* déjà supprimé */ }
+    return true;
+  });
+  ipcMain.handle('bm-open', (_e, kind) => (BM_EXT[kind] ? shell.openPath(bmDir(kind)) : ''));
+  for (const kind of Object.keys(BM_EXT)) {
+    let timer = null;
+    try {
+      fs.watch(bmDir(kind), () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => win && win.webContents.send('bm-changed', kind), 250);
+      });
+    } catch (err) { console.warn('Surveillance du dossier', kind, err); }
+  }
+}
 
 app.on('before-quit', () => { quitting = true; });
 app.on('window-all-closed', () => {
