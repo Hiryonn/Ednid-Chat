@@ -11,6 +11,14 @@ contextBridge.exposeInMainWorld('ednid', {
   version: () => ipcRenderer.invoke('version'),
   // Ouvre le launcher Ednid Factory (Rejoindre, profil) : ednid-factory://…
   openLauncher: url => ipcRenderer.invoke('open-launcher', url),
+  // Aperçus de liens (titre, image…) lus par l'appli de bureau
+  linkPreview: url => ipcRenderer.invoke('link-preview', url),
+  // Appui pour parler, même quand Midcord n'est pas au premier plan
+  ptt: {
+    start: vk => ipcRenderer.invoke('ptt-start', vk),
+    stop: () => ipcRenderer.invoke('ptt-stop'),
+    onChange: cb => ipcRenderer.on('ptt', (_e, down) => cb(down)),
+  },
   // Better Midcord : dossiers des thèmes et des plugins
   bm: {
     list: kind => ipcRenderer.invoke('bm-list', kind),

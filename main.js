@@ -2,6 +2,9 @@
 const { app, BrowserWindow, session, desktopCapturer, ipcMain, shell, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const dns = require('dns').promises;
+const net = require('net');
+const { spawn } = require('child_process');
 
 let win = null;
 let tray = null;
@@ -144,6 +147,8 @@ app.whenReady().then(() => {
   });
 
   setupBetterMidcord();
+  setupLinkPreviews();
+  setupPushToTalk();
   createWindow();
   createTray();
 });
@@ -194,7 +199,152 @@ function setupBetterMidcord() {
   }
 }
 
-app.on('before-quit', () => { quitting = true; });
+app.on('before-quit', () => { quitting = true; stopPtt(); });
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
+
+/* =====================================================================
+ *  Aperçus de liens : lit la page (titre, description, image) côté appli
+ *  de bureau. Adresses locales et privées refusées, 512 Ko maximum.
+ * ===================================================================== */
+const previewCache = new Map();
+function privateIp(ip) {
+  if (net.isIPv6(ip)) {
+    const v = ip.toLowerCase();
+    if (v === '::1' || v === '::' || v.startsWith('fc') || v.startsWith('fd') || v.startsWith('fe80')) return true;
+    const m = /::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v);
+    return m ? privateIp(m[1]) : false;
+  }
+  const [a, b] = ip.split('.').map(Number);
+  return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+}
+async function safeUrl(raw) {
+  const u = new URL(raw);
+  if (!/^https?:$/.test(u.protocol) || u.username || u.password) throw new Error('Adresse refusée');
+  if (/^(localhost|.*\.local|.*\.internal)$/i.test(u.hostname)) throw new Error('Adresse locale');
+  const addrs = net.isIP(u.hostname) ? [{ address: u.hostname }] : await dns.lookup(u.hostname, { all: true });
+  if (!addrs.length || addrs.some(a => privateIp(a.address))) throw new Error('Adresse privée');
+  return u;
+}
+const decodeHtml = s => String(s || '').replace(/&(#x?[0-9a-f]+|amp|lt|gt|quot|apos|nbsp);/gi, (m, e) => {
+  const map = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+  if (map[e.toLowerCase()]) return map[e.toLowerCase()];
+  const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+  return Number.isFinite(n) ? String.fromCodePoint(n) : m;
+}).trim();
+function metaOf(html, base) {
+  const head = html.slice(0, 300000);
+  const tags = [...head.matchAll(/<meta\s[^>]*>/gi)].map(m => m[0]);
+  const attr = (tag, name) => { const m = new RegExp(`${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, 'i').exec(tag); return m ? (m[2] ?? m[3]) : null; };
+  const get = (...keys) => {
+    for (const k of keys) for (const t of tags) {
+      const key = (attr(t, 'property') || attr(t, 'name') || '').toLowerCase();
+      if (key === k) { const c = attr(t, 'content'); if (c) return decodeHtml(c); }
+    }
+    return null;
+  };
+  const abs = v => { try { return v ? new URL(v, base).href : null; } catch { return null; } };
+  const title = get('og:title', 'twitter:title') || decodeHtml((/<title[^>]*>([\s\S]{1,300}?)<\/title>/i.exec(head) || [])[1]);
+  const card = get('twitter:card');
+  return {
+    title: title ? title.slice(0, 256) : null,
+    description: (get('og:description', 'twitter:description', 'description') || '').slice(0, 500) || null,
+    image: abs(get('og:image:secure_url', 'og:image', 'twitter:image', 'twitter:image:src')),
+    site: get('og:site_name') || new URL(base).hostname.replace(/^www\./, ''),
+    color: (get('theme-color') || '').match(/^#[0-9a-f]{6}$/i) ? get('theme-color') : null,
+    author: get('author', 'article:author'),
+    large: card === 'summary_large_image' || /^(video|article)/.test(get('og:type') || '') || !!get('og:image:width') && Number(get('og:image:width')) >= 400,
+  };
+}
+async function fetchLimited(u, depth = 0) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 6000);
+  try {
+    const r = await fetch(u.href, {
+      redirect: 'manual', signal: ctrl.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Midcord/1.5 (aperçu de lien)', 'Accept-Language': 'fr,en;q=0.8', Accept: 'text/html,image/*;q=0.8,*/*;q=0.5' },
+    });
+    if (r.status >= 300 && r.status < 400 && r.headers.get('location')) {
+      if (depth >= 4) throw new Error('Trop de redirections');
+      return fetchLimited(await safeUrl(new URL(r.headers.get('location'), u).href), depth + 1);
+    }
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const type = r.headers.get('content-type') || '';
+    if (type.startsWith('image/')) return { url: u, image: true };
+    if (!/text\/html|application\/xhtml/.test(type)) throw new Error('Pas une page');
+    const reader = r.body.getReader();
+    const chunks = [];
+    let size = 0;
+    while (size < 512 * 1024) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.length;
+      if (Buffer.concat(chunks).toString('utf8').includes('</head>')) break;
+    }
+    reader.cancel().catch(() => {});
+    return { url: u, html: Buffer.concat(chunks).toString('utf8') };
+  } finally { clearTimeout(timer); }
+}
+function setupLinkPreviews() {
+  ipcMain.handle('link-preview', async (_e, raw) => {
+    const key = String(raw || '').slice(0, 2000);
+    const hit = previewCache.get(key);
+    if (hit && Date.now() - hit.at < 3600e3) return hit.data;
+    let data = null;
+    try {
+      let target = key;
+      // X / Twitter ne donne rien sans connexion : fxtwitter renvoie les mêmes infos
+      target = target.replace(/^https?:\/\/(www\.)?(twitter|x)\.com\//i, 'https://fxtwitter.com/');
+      const u = await safeUrl(target);
+      const yt = /(^|\.)youtube\.com$|^youtu\.be$/i.test(u.hostname);
+      if (yt) {
+        const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent(key), { signal: AbortSignal.timeout(5000) });
+        if (r.ok) { const j = await r.json(); data = { title: j.title, author: j.author_name, site: 'YouTube' }; }
+      } else {
+        const res = await fetchLimited(u);
+        data = res.image ? { type: 'image', image: res.url.href } : metaOf(res.html, res.url.href);
+        if (data && /fxtwitter\.com$/.test(u.hostname)) data.site = 'X (Twitter)';
+      }
+    } catch { data = null; }
+    previewCache.set(key, { at: Date.now(), data });
+    if (previewCache.size > 500) previewCache.delete(previewCache.keys().next().value);
+    return data;
+  });
+}
+
+/* =====================================================================
+ *  Appui pour parler : surveille une touche (ou un bouton de souris)
+ *  même quand Midcord n'est pas au premier plan, sans la bloquer pour
+ *  les autres applis (petit script PowerShell qui lit GetAsyncKeyState).
+ * ===================================================================== */
+let pttProc = null;
+function stopPtt() {
+  if (pttProc) { try { pttProc.kill(); } catch { /* */ } pttProc = null; }
+}
+function setupPushToTalk() {
+  ipcMain.handle('ptt-start', (_e, vk) => {
+    stopPtt();
+    const code = Number(vk);
+    if (process.platform !== 'win32' || !Number.isInteger(code) || code < 1 || code > 254) return false;
+    const script = `Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class MidcordKey{[DllImport("user32.dll")]public static extern short GetAsyncKeyState(int v);}';` +
+      `$d=$false;while($true){$s=([MidcordKey]::GetAsyncKeyState(${code}) -band 0x8000) -ne 0;if($s -ne $d){$d=$s;if($s){[Console]::Out.WriteLine('D')}else{[Console]::Out.WriteLine('U')};[Console]::Out.Flush()};Start-Sleep -Milliseconds 12}`;
+    try {
+      pttProc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { windowsHide: true });
+    } catch { pttProc = null; return false; }
+    let buf = '';
+    pttProc.stdout.on('data', d => {
+      buf += d.toString();
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (line === 'D' || line === 'U') win && win.webContents.send('ptt', line === 'D');
+      }
+    });
+    pttProc.on('exit', () => { pttProc = null; });
+    return true;
+  });
+  ipcMain.handle('ptt-stop', () => { stopPtt(); return true; });
+}

@@ -43,12 +43,17 @@ function onPostChange(payload) {
   const cid = (payload.new && payload.new.channel_id) || (known && known.channel_id);
   if (payload.eventType === 'DELETE') {
     S.postById.delete(id);
+    if (typeof unindexThread === 'function') unindexThread(id);
     if (S.view.postId === id) {
       toast('Cette publication a été supprimée.', 'info');
       go({ kind: 'server', serverId: S.view.serverId, channelId: S.view.channelId });
     }
   } else {
     S.postById.set(id, payload.new);
+    if (typeof indexThread === 'function' && payload.new.kind === 'thread') {
+      indexThread(payload.new);
+      if (S.view.kind === 'server' && S.view.serverId) { renderSidebar(); if (S.view.channelId === payload.new.channel_id && !S.view.postId) refreshMessages(); }
+    }
     if (S.view.postId === id) renderPostHead();
   }
   if (cid && S.posts.has(cid)) {
@@ -155,7 +160,7 @@ function renderPostHead() {
   const mod = can(c.server_id, P.MANAGE_MESSAGES);
   const mine = p.author_id === S.me.id;
   head.replaceChildren(
-    tip(h('button', { class: 'icon-btn', onclick: () => go({ kind: 'server', serverId: c.server_id, channelId: c.id }) }, h('span', { class: 'rot90' }, icon('chevron', 20))), 'Retour au forum'),
+    tip(h('button', { class: 'icon-btn', onclick: () => go({ kind: 'server', serverId: c.server_id, channelId: c.id }) }, h('span', { class: 'rot90' }, icon('chevron', 20))), c.kind === 'forum' ? 'Retour au forum' : 'Retour au salon'),
     h('span', { class: 'muted ellipsis post-crumb', onclick: () => go({ kind: 'server', serverId: c.server_id, channelId: c.id }) }, c.name),
     h('span', { class: 'muted' }, '›'),
     h('h3', { class: 'ellipsis' }, p.title),
@@ -168,6 +173,7 @@ function renderPostHead() {
     mine || mod ? tip(h('button', { class: 'icon-btn danger', onclick: async () => {
       if (!(await confirmModal('Supprimer la publication', `Supprimer « ${p.title} » et toutes ses réponses ?`, 'Supprimer', true))) return;
       const { error } = await sb.from('posts').delete().eq('id', p.id);
+      if (!error && typeof unindexThread === 'function') unindexThread(p.id);
       if (error) return toast(friendlyError(error), 'error');
       S.postById.delete(p.id);
       go({ kind: 'server', serverId: c.server_id, channelId: c.id });
@@ -231,7 +237,7 @@ function openNewPost(c) {
       const now = new Date().toISOString();
       S.postById.set(post.id, { ...post, pinned: false, locked: false, message_count: 0, created_at: now, last_message_at: now });
       go({ kind: 'server', serverId: c.server_id, channelId: c.id, postId: post.id });
-      await sendMessage('p:' + post.id, convertChannelMentions(convertShortcodes(text, c.server_id), c.server_id), files, null);
+      await sendMessage('p:' + post.id, prepareOutgoing(text, c.server_id), files, null);
       loadPosts(c.id);
     } }],
   });

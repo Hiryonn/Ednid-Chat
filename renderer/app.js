@@ -15,6 +15,7 @@ const settings = Object.assign({
   denoise: true, denoiseStrength: 0.5,
   font: '', fontSize: 15, localMutes: {},
   notifications: true, sounds: true,
+  inputMode: 'voice', pttKey: null, pttDelay: 200, soundboard: true, soundboardVolume: 0.7, linkPreviews: true,
   status: 'online',
   volumes: {},
   outputVolume: 1,
@@ -231,9 +232,13 @@ async function startApp(session) {
   // Base mise à jour en 1.3 (forums, émojis…) ? Sinon on reste compatible avec l'ancienne.
   S.v13 = !(await sb.from('posts').select('id').limit(1)).error;
 
+  await loadPrefs(); // 1.5 : préférences synchronisées (dossiers, notifications) — renderer/notify.js
   renderShell();
+  if (S.v13 && !S.v15) setTimeout(() => toast('Sondages, fils, évènements, soundboard et webhooks arrivent dès que le fichier supabase/schema.sql est relancé dans Supabase.', 'info', 9000), 1500);
   if (!S.v13) setTimeout(() => toast('Forums, annonces, émojis et super réactions arrivent dès que le fichier supabase/schema.sql est relancé dans Supabase.', 'info', 9000), 1500);
   await Promise.all([loadServers(), loadFriends(), loadThreads()]);
+  loadReads().catch(err => console.warn('Non-lus', err));
+  loadMyInterests().catch(() => {});
   subscribeDb();
   startPresence();
   startLauncherActivity().catch(() => {}); // activité Ednid Factory des amis (renderer/launcher.js)
@@ -389,7 +394,7 @@ function currentKey() {
   if (S.view.kind === 'server' && S.view.channelId) {
     const c = channelById(S.view.channelId);
     if (c && c.kind === 'forum') return S.view.postId ? 'p:' + S.view.postId : null;
-    if (c && (c.kind === 'text' || c.kind === 'announcement')) return 'c:' + c.id;
+    if (c && (c.kind === 'text' || c.kind === 'announcement')) return S.view.postId ? 'p:' + S.view.postId : 'c:' + c.id;
   }
   return null;
 }
@@ -409,6 +414,7 @@ async function fetchMessages(key, before) {
   const list = (data || []).reverse();
   await ensureProfiles(list.map(m => m.author_id));
   await loadReactions(list.map(m => m.id));
+  if (typeof loadPollVotes === 'function') await loadPollVotes(list.filter(m => m.poll).map(m => m.id));
   const replyIds = list.map(m => m.reply_to).filter(Boolean);
   if (replyIds.length) {
     const known = new Set(list.map(m => m.id));
@@ -550,6 +556,7 @@ async function sendMessage(key, content, files, replyTo, extra = {}) {
     pending: true,
   };
   if (post) msg.post_id = post.id;
+  if (extra.poll) msg.poll = extra.poll;
   if (extra.sticker) msg.sticker = { id: extra.sticker.id, name: extra.sticker.name, url: extra.sticker.url };
   const b = box(key);
   b.list.push(msg);
@@ -561,6 +568,7 @@ async function sendMessage(key, content, files, replyTo, extra = {}) {
         for (const f of files) {
           const a = await uploadFile(f);
           if (f.spoiler) a.spoiler = true;
+          if (f.voice) { a.voice = true; a.duration = f.voice.duration; if (f.voice.waveform) a.waveform = f.voice.waveform; }
           msg.attachments.push(a);
         }
       } finally {
@@ -598,8 +606,10 @@ async function deleteMessage(m) {
 
 function clearUnread(key) {
   if (!key || !document.hasFocus()) return;
+  noteNewSince(key);
   S.unread.delete(key);
   S.mentions.delete(key);
+  markRead(key);
 }
 
 /* ------------------------------ Temps réel ---------------------------- */
@@ -618,6 +628,11 @@ function subscribeDb() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'server_emojis' }, () => reloadExpressionsSoon())
     .on('postgres_changes', { event: '*', schema: 'public', table: 'server_stickers' }, () => reloadExpressionsSoon())
     .on('postgres_changes', { event: '*', schema: 'public', table: 'server_members' }, onMembersChange)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'user_prefs' }, onPrefsChange)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'poll_votes' }, onVoteChange)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'server_events' }, () => reloadEventsSoon())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'event_interests' }, () => reloadEventsSoon())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'server_sounds' }, debounce(() => loadSounds(S.servers.map(s => s.id)), 400))
     .on('postgres_changes', { event: '*', schema: 'public', table: 'dm_members' }, debounce(() => loadThreads(), 300))
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, ({ new: p }) => {
       S.profiles.set(p.id, p);
@@ -679,6 +694,11 @@ async function onMessageChange(payload) {
   stopTyping(m.author_id);
   bmEmit('message', m);
   if (key === currentKey()) refreshMessages();
+  if (m.author_id === S.me.id || (key === currentKey() && document.hasFocus())) markRead(key);
+  if (m.post_id && typeof postById === 'function') {
+    const p = postById(m.post_id);
+    if (p) { p.message_count = (p.message_count || 0) + 1; p.last_message_at = m.created_at; }
+  }
   if (m.thread_id) {
     const t = threadById(m.thread_id);
     if (!t) await loadThreads();
@@ -694,7 +714,7 @@ async function onMessageChange(payload) {
 
 function mentionsMe(m) {
   const re = new RegExp(`(^|\\s)@(${S.me.username.replace(/[.]/g, '\\.')}|everyone)(?![a-zA-Z0-9_.])`, 'i');
-  return re.test(m.content || '');
+  return re.test(m.content || '') || (typeof mentionsMyRole === 'function' && mentionsMyRole(m));
 }
 
 function notifyIncoming(m, key) {
@@ -704,13 +724,14 @@ function notifyIncoming(m, key) {
   if (!viewing) {
     S.unread.add(key);
     if (isDm || mention) S.mentions.set(key, (S.mentions.get(key) || 0) + 1);
-    if (m.post_id && m.channel_id) {
+    const parent = m.post_id && m.channel_id ? channelById(m.channel_id) : null;
+    if (parent && parent.kind === 'forum') {
       S.unread.add('c:' + m.channel_id);
       if (mention) S.mentions.set('c:' + m.channel_id, (S.mentions.get('c:' + m.channel_id) || 0) + 1);
     }
   }
   if (viewing || settings.status === 'dnd') return;
-  if (!isDm && !mention) return;
+  if (!shouldNotify(m, isDm || mention)) return;
   Sounds.play('message');
   window.ednid?.flash();
   if (settings.notifications && 'Notification' in window && Notification.permission === 'granted') {
@@ -720,7 +741,7 @@ function notifyIncoming(m, key) {
       const s = c && serverById(c.server_id);
       if (c && s) title += ` (#${c.name}, ${s.name})`;
     }
-    const body = channelPlain(m.content || '').replace(/<a?:([a-zA-Z0-9_]{2,32}):[0-9a-f-]{36}>/g, ':$1:').slice(0, 180) || (m.sticker ? 'Sticker' : m.attachments?.length ? '📎 Fichier joint' : '');
+    const body = roleMentionPlain(channelPlain(m.content || '')).replace(/<a?:([a-zA-Z0-9_]{2,32}):[0-9a-f-]{36}>/g, ':$1:').slice(0, 180) || (m.sticker ? 'Sticker' : m.attachments?.length ? '📎 Fichier joint' : '');
     const n = new Notification(title, { body, silent: true, icon: profile(m.author_id).avatar_url || undefined });
     n.onclick = () => {
       window.ednid?.show();
@@ -844,6 +865,8 @@ async function joinVoice({ roomId, serverId = null, channelId = null, threadId =
     outputVolume: settings.outputVolume,
     denoise: denoiseOptions(),
     localMutes: Object.keys(settings.localMutes || {}),
+    transmit: !pttEnabled(),
+    onSound: p => playBoardSound(p),
     onChange: onVoiceChange,
   });
   S.voice = { room, roomId, serverId, channelId, threadId, connecting: true, known: new Set([S.me.id]) };
@@ -864,6 +887,7 @@ async function joinVoice({ roomId, serverId = null, channelId = null, threadId =
   if (S.selfDeafened) room.setDeafened(true);
   else if (S.selfMuted) room.setMuted(true);
   if (room.noMic) toast("Aucun micro détecté : tu entends les autres mais ils ne t'entendent pas.", 'info');
+  syncPtt();
   Sounds.play('join');
   trackPresence();
   checkIncomingCalls();
@@ -877,6 +901,7 @@ async function leaveVoice(silent) {
   S.stageFocus = null;
   clearTiles();
   await room.leave();
+  syncPtt();
   if (!silent) Sounds.play('leave');
   trackPresence();
   renderAllSoft();
@@ -992,7 +1017,9 @@ async function openDm(userId) {
 
 /* ------------------------------ Navigation ---------------------------- */
 function go(view) {
+  const oldKey = currentKey();
   S.view = view;
+  if (oldKey && oldKey !== currentKey()) S.newSince.delete(oldKey);
   setTimeout(() => bmEmit('navigate', { ...view }), 0);
   S.search = null;
   S.replyTo = null;
@@ -1012,6 +1039,11 @@ function go(view) {
   renderMain();
   renderMembers();
   if (key) ensureMessages(key).then(() => { if (currentKey() === key) refreshMessages(true); });
+  if (view.kind === 'server' && view.channelId && typeof loadChannelThreads === 'function') {
+    const c = channelById(view.channelId);
+    if (c && (c.kind === 'text' || c.kind === 'announcement') && !S.threadsByChannel.has(c.id)) loadChannelThreads(c.id).then(() => renderSidebar());
+  }
+  if (typeof syncPtt === 'function') syncPtt();
 }
 
 function openServer(serverId) {

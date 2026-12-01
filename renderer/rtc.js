@@ -8,7 +8,7 @@
  * personnes changent leur flux en même temps.
  */
 class VoiceRoom {
-  constructor({ sb, roomId, userId, iceServers, audio, sinkId, volumes, outputVolume, onChange, denoise, localMutes }) {
+  constructor({ sb, roomId, userId, iceServers, audio, sinkId, volumes, outputVolume, onChange, denoise, localMutes, transmit, onSound }) {
     this.sb = sb;
     this.roomId = roomId;
     this.userId = userId;
@@ -26,6 +26,8 @@ class VoiceRoom {
     this.pipeline = null;
     this.watched = new Set(); // personnes dont on regarde le stream (sinon image et son coupés)
     this.localMuted = new Set(localMutes || []); // personnes rendues muettes pour soi seulement
+    this.transmit = transmit !== false; // appui pour parler : faux tant que la touche n'est pas enfoncée
+    this.onSound = onSound || (() => {});  // soundboard
 
     this.peers = new Map();      // userId -> pair
     this.info = new Map();       // userId -> données presence
@@ -61,6 +63,7 @@ class VoiceRoom {
     this.ch.on('broadcast', { event: 'signal' }, ({ payload }) => {
       if (payload && payload.to === this.userId) this.onSignal(payload);
     });
+    this.ch.on('broadcast', { event: 'sound' }, ({ payload }) => { if (payload) this.onSound(payload); });
     this.ch.on('presence', { event: 'sync' }, () => this.syncPeers());
 
     await new Promise((resolve, reject) => {
@@ -387,7 +390,7 @@ class VoiceRoom {
   setMuted(v) {
     if (this.deafened && !v) this.deafened = false;
     this.muted = v;
-    for (const t of this.mic?.getAudioTracks() || []) t.enabled = !v;
+    for (const t of this.mic?.getAudioTracks() || []) t.enabled = !v && this.transmit;
     for (const t of this.rawMic?.getAudioTracks() || []) t.enabled = !v;
     this.applyDeafen();
     this.publish();
@@ -398,11 +401,25 @@ class VoiceRoom {
     this.deafened = v;
     if (v) { this._wasMuted = this.muted; this.muted = true; }
     else this.muted = !!this._wasMuted;
-    for (const t of this.mic?.getAudioTracks() || []) t.enabled = !this.muted;
+    for (const t of this.mic?.getAudioTracks() || []) t.enabled = !this.muted && this.transmit;
     for (const t of this.rawMic?.getAudioTracks() || []) t.enabled = !this.muted;
     this.applyDeafen();
     this.publish();
     this.emit();
+  }
+
+  /* Appui pour parler : ouvre / ferme le micro sans changer l'état « muet » */
+  setTransmit(on) {
+    on = !!on;
+    if (this.transmit === on) return;
+    this.transmit = on;
+    for (const t of this.mic?.getAudioTracks() || []) t.enabled = !this.muted && on;
+    if (!on) { this.lastVoice.delete(this.userId); this.speaking.delete(this.userId); this.emit(); }
+  }
+
+  /* Soundboard : joue un son chez tout le monde dans le salon */
+  sendSound(payload) {
+    this.ch?.send({ type: 'broadcast', event: 'sound', payload });
   }
 
   applyDeafen() {
@@ -437,7 +454,7 @@ class VoiceRoom {
     }
     const newTrack = fresh.getAudioTracks()[0];
     const old = this.mic.getAudioTracks()[0];
-    newTrack.enabled = !this.muted;
+    newTrack.enabled = !this.muted && this.transmit;
     for (const peer of this.peers.values()) {
       const sender = old && peer.senders.get(old.id);
       if (sender) {

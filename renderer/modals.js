@@ -279,10 +279,14 @@ function openServerMenu(s, anchor) {
   const anyAdmin = can(sid, P.MANAGE_SERVER) || can(sid, P.MANAGE_ROLES) || can(sid, P.KICK) || can(sid, P.BAN) || can(sid, P.TIMEOUT) || can(sid, P.CREATE_INVITE) || can(sid, P.MANAGE_EXPRESSIONS) || isModerator(sid);
   openPopover(anchor, menu([
     can(sid, P.CREATE_INVITE) && { label: 'Inviter des amis', icon: 'users', onClick: () => openInvite(s) },
+    S.v15 && { label: 'Évènements', icon: 'calendar', onClick: () => openEvents(sid) },
+    { label: 'Marquer comme lu', icon: 'check', onClick: () => markServerRead(sid) },
+    { label: 'Notifications', icon: 'bell', onClick: () => openNotifSettings({ id: sid, name: s.name, server: true }) },
     { label: anyAdmin ? 'Paramètres du serveur' : 'Membres du serveur', icon: 'settings', onClick: () => openServerSettings(s) },
     isModerator(sid) && { label: 'Modération', icon: 'shield', onClick: () => openServerSettings(s, 'moderation') },
     isModerator(sid) && { label: 'Journal de modération', icon: 'history', onClick: () => openServerSettings(s, 'modlog') },
     can(sid, P.MANAGE_EXPRESSIONS) && { label: 'Émojis et stickers', icon: 'smile', onClick: () => openServerSettings(s, 'emojis') },
+    (can(sid, P.WEBHOOKS) || can(sid, P.MANAGE_SERVER)) && S.v15 && { label: 'Webhooks et bots', icon: 'link', onClick: () => openServerSettings(s, 'bots') },
     can(sid, P.MANAGE_CHANNELS) && { label: 'Créer un salon', icon: 'plus', onClick: () => openChannelEditor(sid, null, 'text') },
     can(sid, P.MANAGE_CHANNELS) && { label: 'Créer une catégorie', icon: 'plus', onClick: () => openCreateCategory(sid) },
     '-',
@@ -742,6 +746,12 @@ function openSettings(startTab = 'profile') {
   };
 
   const drawVoice = async () => {
+    const pttWrap = h('div');
+    const drawPtt = () => pttWrap.replaceChildren(pttSettingsBlock(drawPtt));
+    drawPtt();
+    const sbVolVal = h('span', { class: 'muted small' }, Math.round((settings.soundboardVolume ?? 0.7) * 100) + ' %');
+    const sbVol = h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: settings.soundboardVolume ?? 0.7, style: { flex: 1 } });
+    sbVol.addEventListener('input', () => { settings.soundboardVolume = Number(sbVol.value); sbVolVal.textContent = Math.round(sbVol.value * 100) + ' %'; saveSettings(); });
     pane.replaceChildren(h('h2', null, 'Voix et vidéo'), h('div', { class: 'loading' }, h('div', { class: 'spinner' })));
     try { const s = await navigator.mediaDevices.getUserMedia({ audio: true }); s.getTracks().forEach(t => t.stop()); } catch { /* pas de micro */ }
     const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
@@ -767,11 +777,16 @@ function openSettings(startTab = 'profile') {
           select('audiooutput', settings.speakerId, v => { settings.speakerId = v; saveSettings(); S.voice?.room.setOutput(v); }, devices))),
       outputVolumeRow(),
       h('label', null, 'Test du micro — parle pour voir la barre bouger'), meterBar,
+      h('h3', null, 'Mode d’entrée'),
+      pttWrap,
       h('h3', null, 'Traitement de la voix'),
       denoiseBlock(),
       toggle('Suppression du bruit du navigateur', 'Filtre de base de Chromium, en plus de celui de Midcord', 'noiseSuppression', applyAudio),
       toggle("Annulation de l'écho", "Évite que les autres s'entendent dans tes haut-parleurs", 'echoCancellation', applyAudio),
       toggle('Gain automatique', 'Ajuste le volume de ton micro tout seul', 'autoGain', applyAudio),
+      h('h3', null, 'Soundboard'),
+      toggle('Entendre la soundboard', 'Les sons que les autres jouent dans le salon vocal', 'soundboard'),
+      h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Volume des sons'), sbVol, sbVolVal),
       h('h3', null, 'Vidéo'),
       h('div', { class: 'stack' }, h('label', null, 'Caméra'), select('videoinput', settings.camId, v => { settings.camId = v; saveSettings(); }, devices)),
       camBox, h('div', null, camBtn),
@@ -786,6 +801,8 @@ function openSettings(startTab = 'profile') {
         if (settings.notifications && 'Notification' in window && Notification.permission !== 'granted') Notification.requestPermission();
       }),
       toggle('Sons', 'Messages, arrivées et départs en vocal, sonnerie', 'sounds'),
+      toggle('Aperçus des liens', 'Vidéos YouTube, tweets et articles affichés sous les messages', 'linkPreviews', () => refreshMessages()),
+      h('p', { class: 'muted small' }, 'Par serveur ou par salon (muet, seulement les @mentions…) : clic droit sur un serveur ou un salon, ou le bouton cloche en haut d’un salon.'),
       h('p', { class: 'muted small' }, 'En mode « Ne pas déranger », aucune notification ni sonnerie.'));
   };
 

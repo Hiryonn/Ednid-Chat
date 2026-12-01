@@ -77,17 +77,10 @@ function renderRail() {
       homeBadge ? h('div', { class: 'badge' }, homeBadge > 99 ? '99+' : homeBadge) : null), 'Messages privés'),
     h('div', { class: 'rail-sep' }),
   ];
-  for (const s of S.servers) {
-    const chans = S.channels.get(s.id) || [];
-    const unread = chans.some(c => S.unread.has('c:' + c.id));
-    const mentions = chans.reduce((n, c) => n + (S.mentions.get('c:' + c.id) || 0), 0);
-    const active = S.view.kind === 'server' && S.view.serverId === s.id;
-    const inVoice = S.voice && S.voice.serverId === s.id;
-    items.push(tip(h('div', { class: 'rail-item' + (active ? ' active' : '') + (unread ? ' unread' : ''), onclick: () => openServer(s.id) },
-      h('div', { class: 'pill' }),
-      serverIconEl(s),
-      inVoice ? h('div', { class: 'voice-badge' }, icon('volume', 12)) : null,
-      mentions ? h('div', { class: 'badge' }, mentions > 99 ? '99+' : mentions) : null), s.name));
+  // Serveurs et dossiers (folders.js)
+  for (const e of railEntries()) {
+    if (e.folder) items.push(...folderRailItems(e.folder, e.servers));
+    else items.push(serverRailItem(e.server, null));
   }
   items.push(tip(h('div', { class: 'rail-item', onclick: () => openAddServer() },
     h('div', { class: 'server-icon add' }, icon('plus', 24))), 'Ajouter un serveur'));
@@ -110,7 +103,7 @@ function renderSidebar() {
     head.onclick = () => openServerMenu(s, head);
 
     const layout = serverLayout(s.id);
-    const loose = h('div', { class: 'chan-section loose' }, layout.loose.map(c => channelRow(c, manage)));
+    const loose = h('div', { class: 'chan-section loose' }, eventsRowEl(s.id), layout.loose.map(c => channelRow(c, manage)));
     if (manage) makeDropTarget(loose, { type: 'loose-end', id: '__loose' });
     const sections = layout.cats.map(({ cat, chans }) => {
       const collapsed = S.collapsed.has(cat.id);
@@ -163,11 +156,12 @@ function renderSidebar() {
 }
 
 function channelRow(c, manage) {
-  const active = S.view.kind === 'server' && S.view.channelId === c.id;
+  const active = S.view.kind === 'server' && S.view.channelId === c.id && !(S.view.postId && c.kind !== 'forum');
   const key = 'c:' + c.id;
   const priv = c.allowed_roles && c.allowed_roles.length;
+  const muted = channelMuted(c);
   const row = h('div', {
-    class: 'chan' + (active ? ' active' : '') + (S.unread.has(key) && !active ? ' unread' : ''),
+    class: 'chan' + (active ? ' active' : '') + (S.unread.has(key) && !active && !muted ? ' unread' : '') + (muted ? ' muted' : ''),
     onclick: () => openChannel(c),
   },
   h('span', { class: 'chan-ico' }, icon(kindIcon(c.kind), 18), priv ? h('span', { class: 'chan-lock' }, icon('lock', 10)) : null),
@@ -178,6 +172,7 @@ function channelRow(c, manage) {
   const wrap = h('div', { class: 'chan-wrap', dataset: { channel: c.id } }, row);
   if (manage) { makeDraggable(row, { type: 'channel', id: c.id }); makeDropTarget(row, { type: 'channel', id: c.id }); }
   if (c.kind === 'voice') wrap.append(voiceUserList(c));
+  else if (c.kind === 'text' || c.kind === 'announcement') { const t = activeThreadsEl(c); if (t) wrap.append(t); }
   return wrap;
 }
 
@@ -256,7 +251,9 @@ function renderVoicePanel() {
       tip(h('button', { class: 'icon-btn', onclick: () => leaveVoice() }, icon('hangup', 20)), 'Se déconnecter')),
     h('div', { class: 'vp-actions' },
       tip(h('button', { class: 'vp-btn' + (r.cam ? ' on' : ''), onclick: toggleCamera, disabled: S.voice.connecting || S.camBusy }, icon(r.cam ? 'video' : 'videoOff', 18)), S.camBusy ? 'Un instant…' : r.cam ? 'Couper la caméra' : 'Activer la caméra'),
-      tip(h('button', { class: 'vp-btn' + (r.screen ? ' on' : ''), onclick: toggleScreen, disabled: S.voice.connecting }, icon('screen', 18)), r.screen ? "Arrêter le partage d'écran" : 'Partager ton écran')));
+      tip(h('button', { class: 'vp-btn' + (r.screen ? ' on' : ''), onclick: toggleScreen, disabled: S.voice.connecting }, icon('screen', 18)), r.screen ? "Arrêter le partage d'écran" : 'Partager ton écran'),
+      tip(h('button', { class: 'vp-btn', onclick: e => openSoundboard(e.currentTarget), disabled: S.voice.connecting }, icon('sparkles', 18)), 'Soundboard')),
+    pttEnabled() ? h('div', { class: 'ptt-hint' + (PTT.down ? ' on' : '') }, icon(PTT.down ? 'mic' : 'micOff', 12), PTT.down ? ' Tu parles' : ` Maintiens ${keyLabel(settings.pttKey)} pour parler`) : null);
 }
 
 /* ------------------------------ Zone principale ----------------------- */
@@ -275,6 +272,7 @@ function renderMain() {
     }
     if (c.kind === 'voice') return renderVoiceChannel(main, c);
     if (c.kind === 'forum') return renderForum(main, c);
+    if (S.view.postId) return renderPost(main, c);
     const announce = c.kind === 'announcement';
     main.replaceChildren(
       h('header', { class: 'main-head' },
@@ -282,6 +280,8 @@ function renderMain() {
         c.topic ? h('div', { class: 'head-topic ellipsis', title: c.topic }, c.topic) : null,
         h('div', { class: 'spacer' }),
         announce ? h('button', { class: 'btn small ghost', onclick: () => openFollowChannel(c) }, icon('megaphone', 14), 'Suivre') : null,
+        S.v15 ? tip(h('button', { class: 'icon-btn', onclick: () => openThreadList(c) }, icon('forum', 20)), 'Fils') : null,
+        tip(h('button', { class: 'icon-btn' + (channelMuted(c) ? ' on' : ''), onclick: e => { const r = e.currentTarget.getBoundingClientRect(); openChannelMenu(c, r.left, r.bottom + 6); } }, icon(channelMuted(c) ? 'bellOff' : 'bell', 20)), 'Notifications du salon'),
         ...headerTools(),
         tip(h('button', { class: 'icon-btn' + (S.showMembers ? ' on' : ''), onclick: () => { S.showMembers = !S.showMembers; LS.set('showMembers', S.showMembers); S.search = null; renderMain(); renderMembers(); } }, icon('friends', 20)), 'Liste des membres')),
       buildChat('c:' + c.id, `Envoyer un message dans ${announce ? '' : '#'}${c.name}`));
@@ -572,15 +572,21 @@ function renderMessageList(key) {
   if (!b.hasMore || (b.loaded && !b.list.length)) nodes.push(welcomeBlock(key));
   else if (b.hasMore) nodes.push(h('div', { class: 'loading small' }, h('div', { class: 'spinner' })));
   const names = mentionNames();
+  const firstNew = newDivider(key, b.list);
   let prev = null;
   for (const m of b.list) {
     if (!prev || !sameDay(prev.created_at, m.created_at)) nodes.push(h('div', { class: 'day-sep' }, h('span', null, fmtDay(m.created_at))));
+    if (m.id === firstNew) nodes.push(h('div', { class: 'new-sep' }, h('span', null, 'Nouveaux messages')));
     const compact = prev && prev.author_id === m.author_id && !m.reply_to && sameDay(prev.created_at, m.created_at) &&
+      m.id !== firstNew && !m.bot && !prev.bot && !m.poll &&
       new Date(m.created_at) - new Date(prev.created_at) < 7 * 60000;
     nodes.push(messageEl(m, compact, names));
     prev = m;
   }
   inner.replaceChildren(...nodes);
+  chat.querySelector('.new-banner')?.remove();
+  const banner = newBanner(key);
+  if (banner) chat.prepend(banner);
 }
 
 function welcomeBlock(key) {
@@ -596,6 +602,7 @@ function welcomeBlock(key) {
   if (kind === 'p') {
     const p = postById(id);
     const pc = p && channelById(p.channel_id);
+    if (p && p.kind === 'thread') return threadWelcome(p);
     return h('div', { class: 'welcome' },
       h('div', { class: 'welcome-icon' }, icon('forum', 40)),
       h('h1', null, p ? p.title : ''),
@@ -628,13 +635,16 @@ function messageEl(m, compact, names) {
   const row = h('div', { class: 'msg-row' });
   const xp = m.crosspost && typeof m.crosspost === 'object' ? m.crosspost : null;
   if (compact) row.append(h('span', { class: 'msg-hover-time' }, fmtTime(m.created_at)));
+  else if (m.bot) row.append(h('div', { class: 'msg-avatar' }, botAuthorEl(m).av));
   else if (xp) {
     const av = h('div', { class: 'server-icon xp-icon', style: { width: '40px', height: '40px' } }, xp.icon ? h('img', { src: xp.icon, alt: '' }) : h('span', null, initials(xp.server)));
     row.append(h('div', { class: 'msg-avatar' }, av));
   } else row.append(h('div', { class: 'msg-avatar', 'data-user': m.author_id, 'data-sid': sid || '', onclick: e => openProfileCard(m.author_id, e.currentTarget) }, avatarEl(m.author_id, 40, { sid })));
 
   const bodyEl = h('div', { class: 'msg-body' });
-  if (!compact && xp) {
+  if (!compact && m.bot) {
+    bodyEl.append(h('div', { class: 'msg-head' }, ...botAuthorEl(m).name, h('span', { class: 'time' }, fmtDate(m.created_at))));
+  } else if (!compact && xp) {
     bodyEl.append(h('div', { class: 'msg-head' },
       h('span', { class: 'author' }, `${xp.server} #${xp.channel}`),
       h('span', { class: 'xp-tag' }, icon('megaphone', 11), 'SUIVI'),
@@ -653,8 +663,11 @@ function messageEl(m, compact, names) {
     if (m.edited_at) content.append(h('span', { class: 'edited' }, ' (modifié)'));
     bodyEl.append(content);
   }
+  if (m.poll) { const pe = pollEl(m); if (pe) bodyEl.append(pe); }
   if (m.sticker && m.sticker.url) bodyEl.append(h('div', { class: 'sticker-wrap' }, stickerEl(m.sticker)));
   if (m.attachments && m.attachments.length) bodyEl.append(h('div', { class: 'attachments' }, m.attachments.map(attachmentEl)));
+  if (m.embeds) { const we = webhookEmbedsEl(m); if (we) bodyEl.append(we); }
+  if (m.content && !m.pending) { const lp = linkPreviewsEl(m); if (lp) bodyEl.append(lp); }
   if (m.failed) bodyEl.append(h('div', { class: 'msg-failed' }, "Échec de l'envoi."));
   const reacts = S.reactions.get(m.id);
   const canReact = !sid || (can(sid, P.REACT) && !timedOutUntil(sid));
@@ -673,6 +686,8 @@ function messageEl(m, compact, names) {
       return tip(btn, `${names.slice(0, 6).join(', ')}${names.length > 6 ? '…' : ''} ${names.length > 1 ? 'ont' : 'a'} ${sup ? 'super-réagi' : 'réagi'} avec ${emojiLabel(emo)}`);
     }), canReact ? tip(h('button', { class: 'reaction add', onclick: e => openEmojiPicker(e.currentTarget, react, { superToggle: true }) }, icon('smile', 16)), 'Ajouter une réaction') : null));
   }
+  const chip = threadChipEl(m);
+  if (chip) bodyEl.append(chip);
   row.append(bodyEl);
   el.append(row);
 
@@ -681,13 +696,15 @@ function messageEl(m, compact, names) {
     const canPin = sid ? modo : true;
     const ch = m.channel_id ? channelById(m.channel_id) : null;
     const canPublish = ch && ch.kind === 'announcement' && !m.published_at && !xp && (mine || can(sid, P.ANNOUNCE));
+    const canThread = S.v15 && ch && (ch.kind === 'text' || ch.kind === 'announcement') && !m.post_id && !S.threadByParent.has(m.id) && can(sid, P.SEND) && !timedOutUntil(sid);
     el.append(h('div', { class: 'msg-actions' },
       canReact ? tip(h('button', { onclick: e => openEmojiPicker(e.currentTarget, react, { superToggle: true }) }, icon('smile', 16)), 'Ajouter une réaction') : null,
       canReact ? tip(h('button', { class: 'super-btn', onclick: e => openEmojiPicker(e.currentTarget, emo => toggleReaction(m, emo, true)) }, icon('sparkles', 16)), 'Super réaction') : null,
       canPublish ? tip(h('button', { onclick: () => publishAnnouncement(m) }, icon('megaphone', 16)), 'Publier vers les serveurs qui suivent ce salon') : null,
       tip(h('button', { onclick: () => startReply(m) }, icon('reply', 16)), 'Répondre'),
+      canThread ? tip(h('button', { onclick: () => openCreateThread(ch, m) }, icon('forum', 16)), 'Créer un fil') : null,
       canPin ? tip(h('button', { onclick: () => setPinned(m, !m.pinned) }, icon('pin', 16)), m.pinned ? 'Désépingler' : 'Épingler') : null,
-      mine && !xp ? tip(h('button', { onclick: () => startEdit(m, el) }, icon('edit', 16)), 'Modifier') : null,
+      mine && !xp && !m.bot && !m.poll ? tip(h('button', { onclick: () => startEdit(m, el) }, icon('edit', 16)), 'Modifier') : null,
       mine || modo ? tip(h('button', { class: 'danger', onclick: e => e.shiftKey ? deleteMessage(m) : confirmDelete(m) }, icon('trash', 16)), 'Supprimer (Maj+clic : sans confirmation)') : null));
   }
   bmRender(el, m); // plugins Better Midcord
@@ -704,6 +721,7 @@ function attachmentElRaw(a) {
     return h('img', { class: 'att-img', src: a.url, alt: a.name, loading: 'lazy', onclick: () => openLightbox(a) });
   }
   if (type.startsWith('video/')) return h('video', { class: 'att-video', src: a.url, controls: true, preload: 'metadata' });
+  if (a.voice) return voiceMsgEl(a);
   if (type.startsWith('audio/')) {
     return h('div', { class: 'att-file' }, icon('file', 26), h('div', { class: 'att-meta' }, h('a', { href: a.url, target: '_blank' }, a.name), h('small', null, fmtSize(a.size))),
       h('audio', { src: a.url, controls: true, preload: 'metadata' }));
@@ -731,11 +749,11 @@ function startEdit(m, el) {
   const content = el.querySelector('.msg-content');
   const body = el.querySelector('.msg-body');
   const ta = h('textarea', { class: 'edit-box', rows: 1 });
-  ta.value = channelPlain(emojiPlain(m.content));
-  const sidOf = m.channel_id ? channelById(m.channel_id)?.server_id : null;
+  ta.value = roleMentionPlain(channelPlain(emojiPlain(m.content)));
+  const sidOf = msgChannel(m)?.server_id || null;
   const hint = h('div', { class: 'edit-hint' }, 'Échap pour ', h('a', { href: '#', onclick: e => { e.preventDefault(); refreshMessages(); } }, 'annuler'), ' • Entrée pour ', h('a', { href: '#', onclick: e => { e.preventDefault(); save(); } }, 'enregistrer'));
   const save = () => {
-    const v = convertChannelMentions(convertShortcodes(ta.value.trim(), sidOf), sidOf);
+    const v = prepareOutgoing(ta.value.trim(), sidOf);
     if (!v && !(m.attachments || []).length && !m.sticker) return confirmDelete(m);
     if (v !== m.content) editMessage(m, v);
     else refreshMessages();
@@ -799,7 +817,7 @@ function buildComposer(key, placeholder) {
     S.pendingFiles = [];
     S.replyTo = null;
     renderComposerExtras();
-    sendMessage(key, convertChannelMentions(convertShortcodes(text, currentServerId()), currentServerId()), files, reply);
+    sendMessage(key, prepareOutgoing(text, currentServerId()), files, reply);
   };
   const sendSticker = st => {
     const reply = S.replyTo ? S.replyTo.id : null;
@@ -829,8 +847,8 @@ function buildComposer(key, placeholder) {
   const comp = h('div', { class: 'composer', dataset: { key } },
     h('div', { class: 'composer-extras' }),
     h('div', { class: 'composer-box' },
-      tip(h('button', { class: 'icon-btn attach', onclick: () => fileInput.click() }, icon('plus', 20)), 'Envoyer un fichier'),
-      ta, h('span', { class: 'bm-slot' }, composerButtons(ta, key)), stickerBtn, emojiBtn, fileInput),
+      tip(h('button', { class: 'icon-btn plus-btn', onclick: e => openPlusMenu(e.currentTarget, key, fileInput) }, icon('plus', 20)), 'Fichier, sondage…'),
+      ta, h('span', { class: 'bm-slot' }, composerButtons(ta, key)), h('span', { class: 'rec-wrap' }, voiceRecordButton(key)), stickerBtn, emojiBtn, fileInput),
     h('div', { class: 'composer-block' }));
   attachAutocomplete(ta, comp);
   attachFormatting(ta, comp.querySelector('.composer-box'));
@@ -856,7 +874,7 @@ function refreshComposerState() {
     else if (!can(sid, P.SEND)) msg = "Tu n'as pas la permission d'envoyer des messages dans ce salon.";
     else if (c.kind === 'announcement' && !can(sid, P.ANNOUNCE)) msg = 'Seuls les membres qui ont « Publier des annonces » écrivent ici. Tu peux suivre ce salon depuis un de tes serveurs.';
     else if (post && post.locked && !can(sid, P.MANAGE_MESSAGES)) msg = 'Cette publication est verrouillée : on ne peut plus y répondre.';
-    comp.querySelector('.attach').style.display = can(sid, P.ATTACH) ? '' : 'none';
+    comp.querySelector('.rec-wrap').style.display = can(sid, P.ATTACH) ? '' : 'none';
     clearTimeout(refreshComposerState._t);
     if (to) refreshComposerState._t = setTimeout(refreshComposerState, Math.min(to - new Date() + 500, 2 ** 31 - 1));
   }

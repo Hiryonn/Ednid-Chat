@@ -31,6 +31,7 @@ async function loadExpressions(serverIds) {
     if (!S.stickers.has(s.server_id)) S.stickers.set(s.server_id, []);
     S.stickers.get(s.server_id).push(s);
   }
+  if (typeof loadSounds === 'function') await loadSounds(serverIds).catch(() => {});
 }
 const reloadExpressionsSoon = debounce(async () => {
   await loadExpressions(S.servers.map(s => s.id));

@@ -79,6 +79,11 @@ function suggestionsFor(trigger, q, sid) {
       .slice(0, 8)
       .map(({ id }) => ({ insert: '@' + profile(id).username + ' ', node: [avatarEl(id, 24, { sid }),
         styledName(id, displayName(id, sid), roleColor(sid, id)), h('span', { class: 'muted small' }, profile(id).username)] }));
+    if (sid && typeof mentionableRoles === 'function') {
+      for (const r of mentionableRoles(sid).filter(r => r.name.toLowerCase().startsWith(low) || (low && r.name.toLowerCase().includes(low))).slice(0, 4)) {
+        out.push({ insert: '@' + r.name + ' ', node: [h('span', { class: 'ac-ico', style: { color: r.color || 'inherit' } }, '@'), h('strong', { style: { color: r.color || 'inherit' } }, r.name), h('span', { class: 'muted small' }, 'Rôle · notifie ses membres')] });
+      }
+    }
     if (sid && can(sid, P.MENTION_EVERYONE) && 'everyone'.startsWith(low)) {
       out.push({ insert: '@everyone ', node: [h('span', { class: 'ac-ico' }, '@'), h('strong', null, 'everyone'), h('span', { class: 'muted small' }, 'Notifie tout le monde dans ce salon')] });
     }
@@ -279,4 +284,9 @@ async function openFullProfile(uid) {
   openModal({ cls: 'full-profile', body: card });
   await loadMutual();
   draw();
+}
+
+/* Texte tapé → texte envoyé : :émoji:, #salon, @Rôle */
+function prepareOutgoing(text, sid) {
+  return convertRoleMentions(convertChannelMentions(convertShortcodes(text, sid), sid), sid);
 }

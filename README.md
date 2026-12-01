@@ -32,6 +32,17 @@ Messagerie façon Discord pour la suite Ednid Factory : serveurs, salons texte e
   - **stickers** (30 par serveur), envoyés en grand depuis le bouton sticker ;
   - **super réactions** animées (bouton étincelles ou case « Super réaction » du sélecteur) ;
   - **profils personnalisés** : thème de profil en deux couleurs, 8 décorations d'avatar animées, style du nom (couleur, dégradé, lueur, scintillement), avatar et bannière animés (GIF).
+- **Aperçus de liens** : vidéos YouTube lisibles dans le salon, tweets (X), articles et images affichés sous le message. Les pages sont lues par l'appli sur ton PC (adresses locales refusées), désactivable dans Paramètres → Notifications.
+- **Fils** dans les salons textuels : « Créer un fil » au survol d'un message (ou bouton + → Créer un fil), fils actifs sous le salon dans la barre latérale, liste complète avec le bouton Fils en haut.
+- **Notifications par serveur et par salon** : clic droit (ou bouton cloche) → rendre muet 15 min / 1 h / 8 h / 24 h / toujours, « Tous les messages », « Seulement les @mentions » ou « Rien », ignorer @everyone. **Mentions de rôle** : `@Modo` notifie tous les membres du rôle (réglable par rôle : « Tout le monde peut le mentionner »).
+- **Non-lus synchronisés** entre tes PC, ligne rouge **Nouveaux messages** et bandeau « Aller au premier non-lu » / « Marquer comme lu » ; « Marquer comme lu » sur un serveur ou un dossier.
+- **Sondages** (bouton + → Créer un sondage) : jusqu'à 10 réponses avec émoji, une ou plusieurs réponses, durée de 1 h à 1 semaine, résultats en direct.
+- **Évènements** : « Évènements » en haut des salons, avec date, durée, salon vocal ou lieu, bouton « Ça m'intéresse » et rappel 15 minutes avant puis au début (permission « Gérer les évènements »).
+- **Messages vocaux** : maintiens le bouton micro de la zone de saisie (5 minutes maximum, sors du bouton pour annuler) ; lecture avec forme d'onde.
+- **Appui pour parler** (Paramètres → Voix et vidéo) : une touche au choix (lettre, F1 à F12, Maj, Ctrl, Alt, boutons latéraux de souris…), qui marche aussi quand tu es dans un jeu, et délai de relâche.
+- **Soundboard** : bouton étincelles du panneau vocal, 6 sons de base et jusqu'à 24 sons par serveur (6 s, 512 Ko, onglet Soundboard des paramètres du serveur) ; volume et désactivation dans Paramètres → Voix et vidéo.
+- **Dossiers de serveurs** : glisse un serveur sur un autre pour créer un dossier, sur un dossier pour l'y ranger, ou entre deux icônes pour changer l'ordre ; clic droit pour le nom, la couleur ou le dissoudre. Ordre et dossiers suivent ton compte.
+- **Webhooks et bots** (paramètres du serveur → Webhooks et bots) : une adresse secrète qui poste dans un salon (GitHub, scripts, outils compatibles avec les webhooks Discord), messages avec le badge BOT et des cartes ; et un **bot du serveur** sans rien héberger : message de bienvenue et réponses automatiques (`{user}`, `{server}`, `{channel}`, `{dé}`).
 - **Activité Ednid Factory** : ce que tes amis font dans les logiciels Ednid Factory (« Édite la carte 3 », « Écoute … », « Joue à … ») s'affiche dans la liste d'amis, les messages privés, la liste des membres et la carte de profil, avec un bouton **Rejoindre** pour les jeux qui le permettent et **Profil Ednid Factory**. Nécessite le launcher Ednid Factory et son fichier `supabase/launcher.sql` lancé dans le même projet Supabase ; sinon, rien ne change. Code : `renderer/launcher.js`.
 
 ## Better Midcord (thèmes et plugins)
@@ -62,9 +73,17 @@ module.exports = class {
 
 API `Midcord` : `toast`, `me`, `profile`, `displayName`, `current`, `messages`, `send`, `refresh`, `on('message' | 'messageUpdate' | 'messageDelete' | 'render' | 'navigate')`, `commands.add`, `composer.addButton`, `css.inject`, `data.get/set`, `ui.h / icon / openModal / markdown`. La liste complète est dans l'onglet Plugins (« Écrire un plugin »). Un plugin peut tout faire avec ton compte : Midcord demande confirmation avant d'activer un plugin qui n'est pas fourni.
 
-## Mettre à jour la base (version 1.3)
+## Mettre à jour la base (version 1.5)
 
-Après une mise à jour de Midcord, relance **tout** le fichier [`supabase/schema.sql`](supabase/schema.sql) dans **SQL Editor** puis **Run** : il ne fait qu'ajouter ce qui manque (forums, annonces, journal, émojis, stickers, super réactions, profils). Tant que ce n'est pas fait, les nouveautés restent vides mais le reste marche.
+Après une mise à jour de Midcord, relance **tout** le fichier [`supabase/schema.sql`](supabase/schema.sql) dans **SQL Editor** puis **Run** : il ne fait qu'ajouter ce qui manque (forums, annonces, journal, émojis, stickers, super réactions, profils, et en 1.5 sondages, fils, évènements, soundboard, webhooks, bots, non-lus et préférences synchronisés). Tant que ce n'est pas fait, les nouveautés restent vides mais le reste marche.
+
+### Relier GitHub à un salon (facultatif)
+
+1. Supabase → **Edge Functions** → **Deploy a new function** → **Via Editor**, nomme-la `midcord-webhook`, colle le contenu de [`supabase/functions/midcord-webhook/index.ts`](supabase/functions/midcord-webhook/index.ts) et déploie. Dans les réglages de la fonction, décoche **Enforce JWT verification** (GitHub n'envoie pas de clé Supabase ; c'est l'adresse secrète du webhook qui protège).
+2. Dans Midcord : paramètres du serveur → **Webhooks et bots** → **Nouveau webhook**, choisis le salon, puis **Copier l'adresse**.
+3. Sur GitHub, dans le dépôt : **Settings → Webhooks → Add webhook**, colle l'adresse, Content type `application/json`, choisis les évènements (push, versions, tickets, pull requests, étoiles…). Le « ping » de GitHub poste un ✅ dans le salon.
+
+Sans la fonction, un webhook marche quand même pour les scripts : **Copier un exemple curl** donne la commande (format Discord : `content`, `username`, `avatar_url`, `embeds`). Le launcher ou un script de publication peut ainsi annoncer chaque nouvelle version.
 
 ## Comment ça marche
 

@@ -1233,3 +1233,358 @@ begin
     end if;
   end loop;
 end $$;
+
+-- =====================================================================
+--  VERSION 1.5 — fils de discussion, non-lus synchronisés, préférences
+--  (notifications, dossiers), mentions de rôle, sondages, évènements,
+--  soundboard, webhooks et bots
+-- =====================================================================
+--  Nouvelles permissions :
+--   262144 Gérer les évènements   524288 Gérer les webhooks et bots
+
+-- Préférences synchronisées entre tes PC (notifications, dossiers de serveurs…)
+create table if not exists public.user_prefs (
+  user_id    uuid primary key default auth.uid() references public.profiles (id) on delete cascade,
+  data       jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+-- Non-lus synchronisés : dernière lecture par conversation (c:salon, t:privé, p:fil)
+create table if not exists public.read_states (
+  user_id      uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  key          text not null check (char_length(key) <= 40),
+  last_read_at timestamptz not null default now(),
+  primary key (user_id, key)
+);
+
+-- Dernier message de chaque salon (pour savoir ce qui est non lu au démarrage)
+alter table public.channels add column if not exists last_message_at timestamptz;
+
+-- Fils de discussion dans les salons textuels (réutilisent les publications)
+alter table public.posts add column if not exists parent_message uuid references public.messages (id) on delete set null;
+alter table public.posts add column if not exists kind text not null default 'post';
+do $$ begin
+  alter table public.posts add constraint posts_kind_check check (kind in ('post', 'thread'));
+exception when duplicate_object then null; end $$;
+create index if not exists posts_parent on public.posts (parent_message);
+
+-- Mentions de rôle (@Modo)
+alter table public.roles add column if not exists mentionable boolean not null default true;
+
+-- Sondages, embeds (webhooks) et messages de bot
+alter table public.messages add column if not exists poll jsonb;
+alter table public.messages add column if not exists embeds jsonb;
+alter table public.messages add column if not exists bot jsonb;
+
+create table if not exists public.poll_votes (
+  message_id uuid not null references public.messages (id) on delete cascade,
+  user_id    uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  option_id  text not null check (char_length(option_id) <= 16),
+  created_at timestamptz not null default now(),
+  primary key (message_id, user_id, option_id)
+);
+
+-- Évènements planifiés
+create table if not exists public.server_events (
+  id          uuid primary key default gen_random_uuid(),
+  server_id   uuid not null references public.servers (id) on delete cascade,
+  channel_id  uuid references public.channels (id) on delete set null,
+  title       text not null check (char_length(title) between 1 and 100),
+  description text not null default '' check (char_length(description) <= 1000),
+  location    text not null default '' check (char_length(location) <= 100),
+  starts_at   timestamptz not null,
+  ends_at     timestamptz,
+  image_url   text,
+  created_by  uuid default auth.uid() references public.profiles (id) on delete set null,
+  created_at  timestamptz not null default now()
+);
+create index if not exists server_events_server on public.server_events (server_id, starts_at);
+create table if not exists public.event_interests (
+  event_id   uuid not null references public.server_events (id) on delete cascade,
+  user_id    uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (event_id, user_id)
+);
+
+-- Soundboard
+create table if not exists public.server_sounds (
+  id         uuid primary key default gen_random_uuid(),
+  server_id  uuid not null references public.servers (id) on delete cascade,
+  name       text not null check (char_length(name) between 1 and 32),
+  emoji      text not null default '' check (char_length(emoji) <= 8),
+  url        text not null,
+  volume     real not null default 1 check (volume between 0 and 2),
+  created_by uuid default auth.uid() references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+-- Webhooks : une adresse secrète pour poster dans un salon depuis l'extérieur
+create table if not exists public.webhooks (
+  id         uuid primary key default gen_random_uuid(),
+  server_id  uuid not null references public.servers (id) on delete cascade,
+  channel_id uuid not null references public.channels (id) on delete cascade,
+  name       text not null check (char_length(name) between 1 and 80),
+  avatar_url text,
+  token      text not null unique default replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''),
+  created_by uuid default auth.uid() references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+-- Bots simples du serveur : message de bienvenue, réponses automatiques
+alter table public.servers add column if not exists bot_settings jsonb not null default '{}'::jsonb;
+
+-- ----------------------------------------------------------------------
+--  Fonctions version 1.5
+-- ----------------------------------------------------------------------
+create or replace function public.post_open(cid uuid, pid uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from posts p where p.id = pid and p.channel_id = cid
+    and (not p.locked or public.has_perm(public.channel_server(cid), 128)));
+$$;
+
+-- Écrire : salon, fil (forum ou salon textuel), annonces
+create or replace function public.can_post_message(cid uuid, pid uuid, with_files boolean) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.can_post(cid, with_files) and case public.channel_kind(cid)
+    when 'forum' then pid is not null and public.post_open(cid, pid)
+    when 'announcement' then (pid is null and public.has_perm(public.channel_server(cid), 65536)) or (pid is not null and public.post_open(cid, pid))
+    else pid is null or public.post_open(cid, pid)
+  end;
+$$;
+
+create or replace function public.server_of_message(mid uuid) returns uuid
+language sql stable security definer set search_path = public as $$
+  select c.server_id from messages m join channels c on c.id = m.channel_id where m.id = mid;
+$$;
+
+create or replace function public.has_voted(mid uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from poll_votes where message_id = mid and user_id = auth.uid());
+$$;
+
+-- Bot du serveur : insère un message « BOT » (auteur technique : le propriétaire)
+create or replace function public.bot_say(cid uuid, txt text, botname text, avatar text, reply uuid, extra jsonb) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare mid uuid := gen_random_uuid(); owner uuid;
+begin
+  select s.owner_id into owner from channels c join servers s on s.id = c.server_id where c.id = cid;
+  if owner is null then return null; end if;
+  insert into messages (id, channel_id, author_id, content, reply_to, bot, embeds, created_at)
+  values (mid, cid, owner, left(coalesce(txt, ''), 4000), reply,
+          jsonb_build_object('name', left(coalesce(nullif(botname, ''), 'Bot'), 80), 'avatar', avatar) || coalesce(extra, '{}'::jsonb),
+          null, clock_timestamp() + interval '1 millisecond');
+  return mid;
+end $$;
+revoke execute on function public.bot_say(uuid, text, text, text, uuid, jsonb) from public, anon, authenticated;
+
+-- Webhook : POST /rest/v1/rpc/webhook_post (clé publique « anon ») ou via la fonction Edge « midcord-webhook »
+create or replace function public.webhook_post(token text, content text default '', username text default null,
+                                               avatar_url text default null, embeds jsonb default null) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare w webhooks%rowtype; owner uuid; mid uuid := gen_random_uuid(); recent int;
+begin
+  select * into w from webhooks where webhooks.token = webhook_post.token;
+  if w.id is null then raise exception 'Webhook inconnu'; end if;
+  select count(*) into recent from messages where channel_id = w.channel_id and bot->>'webhook' = w.id::text and created_at > now() - interval '1 minute';
+  if recent >= 30 then raise exception 'Trop de messages : 30 par minute maximum'; end if;
+  if coalesce(content, '') = '' and (embeds is null or jsonb_array_length(embeds) = 0) then raise exception 'Message vide'; end if;
+  select owner_id into owner from servers where id = w.server_id;
+  insert into messages (id, channel_id, author_id, content, bot, embeds)
+  values (mid, w.channel_id, coalesce(w.created_by, owner), left(coalesce(content, ''), 4000),
+          jsonb_build_object('name', left(coalesce(nullif(username, ''), w.name), 80), 'avatar', coalesce(avatar_url, w.avatar_url), 'webhook', w.id),
+          case when embeds is null then null else (select jsonb_agg(e) from (select e from jsonb_array_elements(embeds) e limit 10) x) end);
+  return mid;
+end $$;
+grant execute on function public.webhook_post(text, text, text, text, jsonb) to anon, authenticated;
+
+-- Nouveau jeton (l'ancienne adresse ne marche plus)
+create or replace function public.webhook_reset(wid uuid) returns text
+language plpgsql security definer set search_path = public as $$
+declare t text := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+begin
+  if not exists (select 1 from webhooks where id = wid and has_perm(server_id, 524288)) then raise exception 'Permission refusée'; end if;
+  update webhooks set token = t where id = wid;
+  return t;
+end $$;
+grant execute on function public.webhook_reset(uuid) to authenticated;
+
+-- ----------------------------------------------------------------------
+--  Déclencheurs version 1.5
+-- ----------------------------------------------------------------------
+-- Date du dernier message de chaque salon
+create or replace function public.on_channel_activity() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.channel_id is not null and new.post_id is null then
+    update channels set last_message_at = new.created_at where id = new.channel_id;
+  end if;
+  return null;
+end $$;
+drop trigger if exists channel_activity on public.messages;
+create trigger channel_activity after insert on public.messages for each row execute function public.on_channel_activity();
+
+-- Bots : réponses automatiques
+create or replace function public.on_bot_message() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare cfg jsonb; r jsonb; trig text; txt text; hit boolean; srv servers%rowtype; chname text;
+begin
+  if new.channel_id is null or new.bot is not null or new.crosspost is not null or coalesce(new.content, '') = '' then return null; end if;
+  select s.* into srv from channels c join servers s on s.id = c.server_id where c.id = new.channel_id;
+  cfg := srv.bot_settings;
+  if cfg is null or jsonb_typeof(cfg->'responses') <> 'array' then return null; end if;
+  select name into chname from channels where id = new.channel_id;
+  for r in select * from jsonb_array_elements(cfg->'responses') limit 30 loop
+    trig := lower(coalesce(r->>'trigger', ''));
+    if trig = '' then continue; end if;
+    hit := case coalesce(r->>'match', 'contains')
+      when 'exact' then lower(trim(new.content)) = trig
+      when 'starts' then lower(new.content) like trig || '%'
+      else position(trig in lower(new.content)) > 0 end;
+    if hit then
+      txt := replace(replace(replace(coalesce(r->>'reply', ''), '{user}', '@' || coalesce((select username from profiles where id = new.author_id), '?')),
+                     '{server}', srv.name), '{channel}', '#' || chname);
+      txt := replace(txt, '{dé}', (1 + floor(random() * 6))::int::text);
+      if txt <> '' then perform bot_say(new.channel_id, txt, cfg->>'name', cfg->>'avatar', new.id, '{"kind":"bot"}'); end if;
+      exit;
+    end if;
+  end loop;
+  return null;
+end $$;
+drop trigger if exists bot_message on public.messages;
+create trigger bot_message after insert on public.messages for each row execute function public.on_bot_message();
+
+-- Bots : message de bienvenue
+create or replace function public.on_bot_welcome() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare cfg jsonb; cid uuid; txt text; srv servers%rowtype;
+begin
+  select * into srv from servers where id = new.server_id;
+  cfg := srv.bot_settings -> 'welcome';
+  if cfg is null or coalesce((cfg->>'on')::boolean, false) = false then return null; end if;
+  begin cid := (cfg->>'channel_id')::uuid; exception when others then return null; end;
+  if not exists (select 1 from channels where id = cid and server_id = new.server_id and kind = 'text') then return null; end if;
+  txt := replace(replace(coalesce(cfg->>'text', 'Bienvenue {user} !'), '{user}', '@' || coalesce((select username from profiles where id = new.user_id), '?')), '{server}', srv.name);
+  perform bot_say(cid, txt, srv.bot_settings->>'name', srv.bot_settings->>'avatar', null, '{"kind":"bot"}');
+  return null;
+end $$;
+drop trigger if exists bot_welcome on public.server_members;
+create trigger bot_welcome after insert on public.server_members for each row execute function public.on_bot_welcome();
+
+-- ----------------------------------------------------------------------
+--  Règles de sécurité version 1.5
+-- ----------------------------------------------------------------------
+alter table public.user_prefs      enable row level security;
+alter table public.read_states     enable row level security;
+alter table public.poll_votes      enable row level security;
+alter table public.server_events   enable row level security;
+alter table public.event_interests enable row level security;
+alter table public.server_sounds   enable row level security;
+alter table public.webhooks        enable row level security;
+
+drop policy if exists prefs_all on public.user_prefs;
+create policy prefs_all on public.user_prefs for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+drop policy if exists reads_all on public.read_states;
+create policy reads_all on public.read_states for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+-- Messages : les bots, webhooks et annonces publiées ne s'écrivent pas à la main
+drop policy if exists messages_insert on public.messages;
+create policy messages_insert on public.messages for insert to authenticated with check (
+  author_id = auth.uid() and crosspost is null and published_at is null and bot is null and embeds is null and (
+    (channel_id is not null and public.can_post_message(channel_id, post_id, jsonb_array_length(attachments) > 0)) or
+    (thread_id  is not null and post_id is null and public.is_dm_member(thread_id))
+  )
+);
+
+-- Fils : dans les forums et les salons textuels / d'annonces
+drop policy if exists posts_insert on public.posts;
+create policy posts_insert on public.posts for insert to authenticated with check (
+  author_id = auth.uid() and not pinned and not locked and public.can_post(channel_id, false) and (
+    (kind = 'post' and public.channel_kind(channel_id) = 'forum') or
+    (kind = 'thread' and public.channel_kind(channel_id) in ('text', 'announcement')
+      and (parent_message is null or exists (select 1 from public.messages m where m.id = parent_message and m.channel_id = posts.channel_id and m.post_id is null)))
+  )
+);
+
+-- Sondages : un vote par option, une seule option si ce n'est pas un choix multiple, pas après la fin
+drop policy if exists votes_select on public.poll_votes;
+create policy votes_select on public.poll_votes for select to authenticated
+  using (exists (select 1 from public.messages m where m.id = message_id));
+drop policy if exists votes_insert on public.poll_votes;
+create policy votes_insert on public.poll_votes for insert to authenticated with check (
+  user_id = auth.uid() and exists (
+    select 1 from public.messages m where m.id = message_id and m.poll is not null
+      and (m.poll->>'ends_at' is null or (m.poll->>'ends_at')::timestamptz > now())
+      and exists (select 1 from jsonb_array_elements(m.poll->'options') o where o->>'id' = option_id)
+      and (coalesce((m.poll->>'multi')::boolean, false) or not public.has_voted(m.id))
+  )
+);
+drop policy if exists votes_delete on public.poll_votes;
+create policy votes_delete on public.poll_votes for delete to authenticated using (user_id = auth.uid());
+
+drop policy if exists events_select on public.server_events;
+create policy events_select on public.server_events for select to authenticated using (public.is_server_member(server_id));
+drop policy if exists events_insert on public.server_events;
+create policy events_insert on public.server_events for insert to authenticated
+  with check (created_by = auth.uid() and public.has_perm(server_id, 262144));
+drop policy if exists events_update on public.server_events;
+create policy events_update on public.server_events for update to authenticated
+  using (created_by = auth.uid() or public.has_perm(server_id, 262144)) with check (public.is_server_member(server_id));
+drop policy if exists events_delete on public.server_events;
+create policy events_delete on public.server_events for delete to authenticated
+  using (created_by = auth.uid() or public.has_perm(server_id, 262144));
+
+drop policy if exists interests_select on public.event_interests;
+create policy interests_select on public.event_interests for select to authenticated
+  using (exists (select 1 from public.server_events e where e.id = event_id));
+drop policy if exists interests_insert on public.event_interests;
+create policy interests_insert on public.event_interests for insert to authenticated
+  with check (user_id = auth.uid() and exists (select 1 from public.server_events e where e.id = event_id));
+drop policy if exists interests_delete on public.event_interests;
+create policy interests_delete on public.event_interests for delete to authenticated using (user_id = auth.uid());
+
+drop policy if exists sounds_select on public.server_sounds;
+create policy sounds_select on public.server_sounds for select to authenticated using (public.is_server_member(server_id));
+drop policy if exists sounds_insert on public.server_sounds;
+create policy sounds_insert on public.server_sounds for insert to authenticated with check (
+  created_by = auth.uid() and public.has_perm(server_id, 131072)
+  and (select count(*) from public.server_sounds x where x.server_id = server_sounds.server_id) < 24
+);
+drop policy if exists sounds_update on public.server_sounds;
+create policy sounds_update on public.server_sounds for update to authenticated
+  using (public.has_perm(server_id, 131072)) with check (public.has_perm(server_id, 131072));
+drop policy if exists sounds_delete on public.server_sounds;
+create policy sounds_delete on public.server_sounds for delete to authenticated using (public.has_perm(server_id, 131072));
+
+drop policy if exists webhooks_select on public.webhooks;
+create policy webhooks_select on public.webhooks for select to authenticated using (public.has_perm(server_id, 524288));
+drop policy if exists webhooks_insert on public.webhooks;
+create policy webhooks_insert on public.webhooks for insert to authenticated with check (
+  created_by = auth.uid() and public.has_perm(server_id, 524288) and public.channel_server(channel_id) = server_id
+  and (select count(*) from public.webhooks x where x.server_id = webhooks.server_id) < 15
+);
+drop policy if exists webhooks_update on public.webhooks;
+create policy webhooks_update on public.webhooks for update to authenticated
+  using (public.has_perm(server_id, 524288)) with check (public.has_perm(server_id, 524288) and public.channel_server(channel_id) = server_id);
+drop policy if exists webhooks_delete on public.webhooks;
+create policy webhooks_delete on public.webhooks for delete to authenticated using (public.has_perm(server_id, 524288));
+
+grant select, insert, update, delete on public.user_prefs, public.read_states to authenticated;
+grant select, insert, delete on public.poll_votes, public.event_interests to authenticated;
+grant select, insert, update, delete on public.server_events, public.server_sounds, public.webhooks to authenticated;
+revoke update on public.webhooks from authenticated;
+grant update (name, avatar_url, channel_id) on public.webhooks to authenticated;
+revoke update on public.server_sounds from authenticated;
+grant update (name, emoji, volume) on public.server_sounds to authenticated;
+revoke update on public.posts from authenticated;
+grant update (title, tags) on public.posts to authenticated;
+grant update (name, icon_url, description, banner_url, banner_color, default_permissions, bot_settings) on public.servers to authenticated;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['user_prefs', 'poll_votes', 'server_events', 'event_interests', 'server_sounds'] loop
+    if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;

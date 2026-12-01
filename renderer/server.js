@@ -8,7 +8,7 @@ const P = {
   ADMIN: 1, MANAGE_SERVER: 2, MANAGE_ROLES: 4, MANAGE_CHANNELS: 8,
   KICK: 16, BAN: 32, TIMEOUT: 64, MANAGE_MESSAGES: 128, CREATE_INVITE: 256,
   SEND: 512, ATTACH: 1024, REACT: 2048, CONNECT: 4096, MENTION_EVERYONE: 16384, NICKNAME: 32768,
-  ANNOUNCE: 65536, MANAGE_EXPRESSIONS: 131072,
+  ANNOUNCE: 65536, MANAGE_EXPRESSIONS: 131072, EVENTS: 262144, WEBHOOKS: 524288,
 };
 const PERM_LIST = [
   ['ADMIN', 'Administrateur', 'Toutes les permissions, accès à tous les salons privés. À donner avec prudence.'],
@@ -27,7 +27,9 @@ const PERM_LIST = [
   ['MENTION_EVERYONE', 'Mentionner @everyone', 'Notifier tout le serveur avec @everyone.'],
   ['NICKNAME', 'Changer de pseudo', 'Choisir un pseudo et un avatar propres à ce serveur.'],
   ['ANNOUNCE', 'Publier des annonces', 'Écrire dans les salons d’annonces et publier les annonces vers les serveurs qui les suivent.'],
-  ['MANAGE_EXPRESSIONS', 'Gérer les émojis et stickers', 'Ajouter, renommer et supprimer les émojis et stickers du serveur.'],
+  ['MANAGE_EXPRESSIONS', 'Gérer les émojis, stickers et sons', 'Ajouter, renommer et supprimer les émojis, stickers et sons de la soundboard du serveur.'],
+  ['EVENTS', 'Gérer les évènements', 'Créer, modifier et supprimer les évènements planifiés du serveur.'],
+  ['WEBHOOKS', 'Gérer les webhooks', 'Créer et supprimer les webhooks qui postent dans les salons (GitHub, scripts…).'],
 ];
 const ALL_PERMS = Object.values(P).reduce((a, b) => a | b, 0);
 const ROLE_COLORS = ['#7c5cff', '#3ba55d', '#ed4245', '#faa61a', '#eb459e', '#00a8fc', '#1abc9c', '#e67e22', '#9b59b6', '#95a5a6'];
@@ -394,6 +396,8 @@ function openServerSettings(s, startTab) {
     ['bans', 'Bannissements', can(sid, P.BAN)],
     ['emojis', 'Émojis', can(sid, P.MANAGE_EXPRESSIONS)],
     ['stickers', 'Stickers', can(sid, P.MANAGE_EXPRESSIONS)],
+    ['sounds', 'Soundboard', can(sid, P.MANAGE_EXPRESSIONS)],
+    ['bots', 'Webhooks et bots', can(sid, P.WEBHOOKS) || can(sid, P.MANAGE_SERVER)],
     ['moderation', 'Modération', isModerator(sid)],
     ['modlog', 'Journal de modération', isModerator(sid)],
   ];
@@ -410,6 +414,8 @@ function openServerSettings(s, startTab) {
       overview: drawOverview, roles: drawRoles, members: drawMembers, invites: drawInvites, bans: drawBans,
       emojis: () => drawExpressionsTab(pane, sid, 'emojis'),
       stickers: () => drawExpressionsTab(pane, sid, 'stickers'),
+      sounds: () => drawSoundsTab(pane, sid),
+      bots: () => drawBotsTab(pane, sid, () => tab === 'bots'),
       moderation: () => drawModerationTab(pane, sid),
       modlog: () => drawAuditTab(pane, sid, () => tab === 'modlog'),
     })[tab](srv);
@@ -515,6 +521,7 @@ function openServerSettings(s, startTab) {
       ROLE_COLORS.map(c => h('button', { type: 'button', class: 'swatch' + (c === color ? ' active' : ''), style: { background: c }, disabled: !editable, onclick: e => { color = c; colorInput.value = c; swatches.querySelectorAll('.swatch').forEach(x => x.classList.toggle('active', x === e.currentTarget)); } })),
       colorInput);
     const hoist = h('input', { type: 'checkbox', class: 'switch', checked: r.hoist, disabled: !editable });
+    const mentionable = h('input', { type: 'checkbox', class: 'switch', checked: r.mentionable !== false, disabled: !editable });
     let perms = Number(r.permissions);
     const err = formError();
     const members = (S.members.get(sid) || []).filter(uid => memberRoleIds(sid, uid).has(r.id));
@@ -540,6 +547,7 @@ function openServerSettings(s, startTab) {
       h('label', null, 'Nom du rôle'), name,
       h('label', null, 'Couleur'), swatches,
       h('label', { class: 'toggle-row' }, h('div', null, h('strong', null, 'Afficher séparément'), h('small', null, 'Les membres avec ce rôle forment un groupe à part dans la liste des membres.')), hoist),
+      S.v15 ? h('label', { class: 'toggle-row' }, h('div', null, h('strong', null, 'Tout le monde peut le mentionner'), h('small', null, `@${r.name} notifie tous les membres qui ont ce rôle. Sinon, seuls ceux qui ont « Mentionner @everyone » peuvent.`)), mentionable) : null,
       h('h3', null, 'Permissions'),
       ...permToggles(perms, editable, v => { perms = v; }),
       h('h3', null, `Membres (${members.length})`),
@@ -547,7 +555,7 @@ function openServerSettings(s, startTab) {
       err,
       editable ? h('div', { class: 'row' },
         h('button', { class: 'btn', type: 'button', onclick: async () => {
-          const { error } = await sb.from('roles').update({ name: name.value.trim() || r.name, color: color || null, hoist: hoist.checked, permissions: perms }).eq('id', r.id);
+          const { error } = await sb.from('roles').update({ name: name.value.trim() || r.name, color: color || null, hoist: hoist.checked, permissions: perms, ...(S.v15 ? { mentionable: mentionable.checked } : {}) }).eq('id', r.id);
           if (error) return (err.textContent = friendlyError(error));
           await loadServers();
           toast('Rôle enregistré.', 'info');
