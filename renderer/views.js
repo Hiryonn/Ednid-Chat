@@ -139,13 +139,13 @@ function renderSidebar() {
       const active = S.view.kind === 'dm' && S.view.threadId === t.id;
       const inCall = voiceUsers('dm-' + t.id).length > 0;
       const p = profile(t.other);
-      return h('div', { class: 'side-item dm' + (active ? ' active' : '') + (S.unread.has(key) ? ' unread' : ''), onclick: () => go({ kind: 'dm', threadId: t.id }) },
+      return applyNameplate(h('div', { class: 'side-item dm' + (active ? ' active' : '') + (S.unread.has(key) ? ' unread' : ''), onclick: () => go({ kind: 'dm', threadId: t.id }) },
         avatarEl(t.other, 32, { status: true }),
         h('div', { class: 'dm-text' },
           h('span', { class: 'ellipsis' }, nameOf(t.other)),
           launcherActivityEl(t.other) || (p.status_text ? h('small', { class: 'ellipsis' }, p.status_text) : null)),
         inCall ? h('span', { class: 'in-call' }, icon('phone', 14)) : null,
-        S.mentions.has(key) ? h('span', { class: 'badge inline' }, S.mentions.get(key)) : null);
+        S.mentions.has(key) ? h('span', { class: 'badge inline' }, S.mentions.get(key)) : null), t.other);
     });
     body.replaceChildren(friendsBtn,
       h('div', { class: 'chan-title dm-title' }, h('span', null, 'Messages privés')),
@@ -211,6 +211,7 @@ function renderUserPanel() {
   if (!el || !S.me) return;
   const muted = S.voice && !S.voice.connecting ? S.voice.room.muted : S.selfMuted;
   const deaf = S.voice && !S.voice.connecting ? S.voice.room.deafened : S.selfDeafened;
+  el.classList.toggle('has-np', !!(profile(S.me.id).nameplate && nameplateBg(profile(S.me.id).nameplate)) && settings.showNameplates !== false);
   const me = h('div', { class: 'me', onclick: e => openStatusMenu(e.currentTarget) },
     avatarEl(S.me.id, 34, { status: true }),
     h('div', { class: 'me-text' },
@@ -220,6 +221,8 @@ function renderUserPanel() {
     tip(h('button', { class: 'icon-btn' + (muted ? ' danger' : ''), onclick: toggleMute }, icon(muted ? 'micOff' : 'mic', 20)), muted ? 'Réactiver le micro' : 'Couper le micro'),
     tip(h('button', { class: 'icon-btn' + (deaf ? ' danger' : ''), onclick: toggleDeafen }, icon(deaf ? 'headphonesOff' : 'headphones', 20)), deaf ? 'Réactiver le son' : 'Mettre en sourdine'),
     tip(h('button', { class: 'icon-btn', onclick: () => openSettings() }, icon('settings', 20)), 'Paramètres'));
+  const np = profile(S.me.id).nameplate;
+  if (np && nameplateBg(np) && settings.showNameplates !== false) el.prepend(h('i', { class: 'np-layer', style: { backgroundImage: nameplateBg(np) } }));
 }
 
 function voicePlaceName() {
@@ -1020,12 +1023,12 @@ function friendRow(f) {
   } else {
     actions.push(tip(h('button', { class: 'round-icon danger', onclick: e => { e.stopPropagation(); removeFriend(f); } }, icon('x', 18)), 'Annuler'));
   }
-  return h('div', { class: 'friend-row', onclick: () => f.status === 'accepted' && openDm(uid) },
+  return applyNameplate(h('div', { class: 'friend-row', onclick: () => f.status === 'accepted' && openDm(uid) },
     avatarEl(uid, 36, { status: f.status === 'accepted' }),
     h('div', { class: 'friend-text' },
       h('div', null, h('strong', null, nameOf(uid)), h('span', { class: 'muted uname' }, ' @' + p.username)),
       activity || h('small', { class: 'muted' }, sub)),
-    h('div', { class: 'friend-actions' }, actions));
+    h('div', { class: 'friend-actions' }, actions)), uid);
 }
 
 /* ------------------------------ Membres ------------------------------- */
@@ -1044,13 +1047,13 @@ function renderMembers() {
   const s = serverById(sid);
   const ids = S.members.get(sid) || [];
   const sortFn = (a, b) => displayName(a, sid).localeCompare(displayName(b, sid));
-  const row = id => h('div', { class: 'member' + (statusOf(id) === 'offline' ? ' offline' : ''), 'data-user': id, 'data-sid': sid || '', onclick: e => openProfileCard(id, e.currentTarget) },
+  const row = id => applyNameplate(h('div', { class: 'member' + (statusOf(id) === 'offline' ? ' offline' : ''), 'data-user': id, 'data-sid': sid || '', onclick: e => openProfileCard(id, e.currentTarget) },
     avatarEl(id, 32, { status: true, sid }),
     h('div', { class: 'member-text' },
       applyNameStyle(h('span', { class: 'ellipsis' }, displayName(id, sid),
         s && s.owner_id === id ? tip(h('span', { class: 'crown' }, icon('crown', 14)), 'Propriétaire du serveur') : null,
         timedOutUntil(sid, id) ? tip(h('span', { class: 'to-ico' }, icon('clock', 13)), 'Exclu temporairement') : null), profile(id).name_style, roleColor(sid, id) || ''),
-      launcherActivityEl(id) || (profile(id).status_text ? h('small', { class: 'ellipsis' }, profile(id).status_text) : null)));
+      launcherActivityEl(id) || (profile(id).status_text ? h('small', { class: 'ellipsis' }, profile(id).status_text) : null))), id);
   // Les membres en ligne sont regroupés sous leur rôle le plus haut « affiché séparément »
   const hoisted = rolesOf(sid).filter(r => r.hoist);
   const groups = new Map(hoisted.map(r => [r.id, []]));

@@ -181,6 +181,8 @@ function superBurst(messageId, emoji) {
 const DECORATIONS = [
   ['', 'Aucune'], ['neon', 'Néon'], ['arcenciel', 'Arc-en-ciel'], ['flammes', 'Flammes'], ['givre', 'Givre'],
   ['or', 'Couronne d’or'], ['coeurs', 'Cœurs'], ['etoiles', 'Étoiles'], ['sakura', 'Sakura'],
+  // Collection 2 : dessinées en SVG et animées (renderer/cosmetics.js)
+  ...Object.entries(FRAMES_V2).map(([id, f]) => [id, f.label]),
 ];
 const NAME_EFFECTS = [['', 'Aucun'], ['glow', 'Lueur'], ['shimmer', 'Scintillement'], ['pulse', 'Pulsation']];
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -189,6 +191,8 @@ function applyDecoration(el, deco, size) {
   if (!deco || !DECORATIONS.some(d => d[0] === deco) || size < 24) return el;
   el.classList.add('deco', 'deco-' + deco);
   el.style.setProperty('--deco-size', size + 'px');
+  const art = frameBg(deco);
+  if (art) { el.classList.add('deco-v2'); el.append(h('i', { class: 'deco-art', style: { backgroundImage: art } })); }
   return el;
 }
 
@@ -231,6 +235,7 @@ function nitroProfileEditor(me, onChange) {
     themeOn: theme.length > 0,
     t1: theme[0] || '#5b3df5', t2: theme[1] || '#ff5fa2',
     deco: me.avatar_decoration || '',
+    np: me.nameplate || '',
     nameOn: HEX.test(st.c1 || ''), c1: st.c1 || '#9a80ff', gradOn: HEX.test(st.c2 || ''), c2: st.c2 || '#ff5fa2', fx: st.fx || '',
   };
   const changed = () => { draw(); onChange(); };
@@ -244,13 +249,25 @@ function nitroProfileEditor(me, onChange) {
       h('div', { class: 'nitro-title' }, icon('sparkles', 16), 'Personnalisation', h('span', { class: 'nitro-free' }, 'Offert')),
       sw('themeOn', 'Thème de profil', 'Ta carte de profil prend un dégradé de deux couleurs.'),
       state.themeOn ? h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Haut'), color('t1'), h('span', { class: 'muted small' }, 'Bas'), color('t2')) : null,
-      h('label', null, 'Décoration d’avatar'),
-      h('div', { class: 'deco-grid' }, DECORATIONS.map(([id, label]) => {
-        const av = h('div', { class: 'avatar', style: { width: '40px', height: '40px', background: colorFor(me.id) } },
-          me.avatar_url ? h('img', { src: me.avatar_url }) : h('span', { style: { fontSize: '15px' } }, initials(me.display_name || me.username)));
-        applyDecoration(av, id, 40);
-        return tip(h('button', { type: 'button', class: 'deco-opt' + (state.deco === id ? ' active' : ''), onclick: () => { state.deco = id; changed(); } }, av), label);
-      })),
+      h('label', null, 'Cadre d’avatar'),
+      ...[['Collection 1', DECORATIONS.filter(([id]) => !id.startsWith('v2-'))], ['Collection 2 · animée', DECORATIONS.filter(([id]) => id.startsWith('v2-'))]].map(([title, list]) => [
+        h('div', { class: 'deco-set' }, title),
+        h('div', { class: 'deco-grid' }, list.map(([id, label]) => {
+          const av = h('div', { class: 'avatar', style: { width: '40px', height: '40px', background: colorFor(me.id) } },
+            me.avatar_url ? h('img', { src: me.avatar_url }) : h('span', { style: { fontSize: '15px' } }, initials(me.display_name || me.username)));
+          av.append(h('i', { class: 'status-dot online' }));
+          applyDecoration(av, id, 40);
+          return tip(h('button', { type: 'button', class: 'deco-opt' + (state.deco === id ? ' active' : ''), onclick: () => { state.deco = id; changed(); } }, av), label);
+        }))]),
+      S.v16 ? [
+        h('label', null, 'Nameplate'),
+        h('p', { class: 'muted small' }, 'Un décor derrière ton pseudo, que tes amis voient dans leur liste de MP, la liste des membres et ta barre du bas.'),
+        ...[1, 2].map(set => [
+          h('div', { class: 'deco-set' }, set === 1 ? 'Collection 1' : 'Collection 2 · animée'),
+          h('div', { class: 'np-grid' }, (set === 1 ? [['', 'Aucune']] : []).concat(Object.entries(NAMEPLATES).filter(([, n]) => n.set === set).map(([id, n]) => [id, n.label])).map(([id, label]) =>
+            h('button', { type: 'button', class: 'np-opt' + (state.np === id ? ' active' : ''), onclick: () => { state.np = id; changed(); } },
+              applyNameplateId(h('div', { class: 'np-sample' }, h('span', { class: 'ellipsis' }, label)), id))))]),
+      ] : null,
       sw('nameOn', 'Style du nom', 'Couleur ou dégradé de ton nom dans les messages et les listes (remplace la couleur de rôle).'),
       !state.nameOn ? h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Police du pseudo'),
         h('select', { class: 'input', style: { width: 'auto' }, onchange: e => { state.font = e.target.value; onChange(); } },
@@ -274,6 +291,7 @@ function nitroProfileEditor(me, onChange) {
       return {
         theme_colors: state.themeOn ? [state.t1, state.t2] : null,
         avatar_decoration: state.deco || null,
+        ...(S.v16 ? { nameplate: state.np || null } : {}),
         name_style: state.nameOn || state.font ? { c1: state.nameOn ? state.c1 : null, c2: state.nameOn && state.gradOn ? state.c2 : null, fx: state.nameOn ? state.fx || null : null, font: state.font || null } : null,
       };
     },

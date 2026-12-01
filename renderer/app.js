@@ -15,7 +15,7 @@ const settings = Object.assign({
   denoise: true, denoiseStrength: 0.5,
   font: '', fontSize: 15, localMutes: {},
   notifications: true, sounds: true,
-  gameMode: 'auto', gameLightDenoise: true, gameExes: [],
+  gameMode: 'auto', gameLightDenoise: true, gameExes: [], showNameplates: true,
   inputMode: 'voice', pttKey: null, pttDelay: 200, soundboard: true, soundboardVolume: 0.7, linkPreviews: true,
   status: 'online',
   volumes: {},
@@ -235,6 +235,7 @@ async function startApp(session) {
   // Base mise à jour en 1.3 (forums, émojis…) ? Sinon on reste compatible avec l'ancienne.
   S.v13 = !(await sb.from('posts').select('id').limit(1)).error;
 
+  S.v16 = !!S.me && 'nameplate' in S.me; // 1.6 : colonne profiles.nameplate présente
   await loadPrefs(); // 1.5 : préférences synchronisées (dossiers, notifications) — renderer/notify.js
   renderShell();
   if (S.v13 && !S.v15) setTimeout(() => toast('Sondages, fils, évènements, soundboard et webhooks arrivent dès que le fichier supabase/schema.sql est relancé dans Supabase.', 'info', 9000), 1500);

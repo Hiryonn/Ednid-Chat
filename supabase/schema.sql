@@ -1588,3 +1588,14 @@ begin
     end if;
   end loop;
 end $$;
+
+-- =====================================================================
+--  VERSION 1.6 — nameplates (décor derrière le pseudo)
+-- =====================================================================
+alter table public.profiles add column if not exists nameplate text;
+do $$ begin
+  alter table public.profiles add constraint profiles_nameplate_len check (char_length(nameplate) <= 24);
+exception when duplicate_object then null; end $$;
+grant update (username, display_name, avatar_url, status_text, banner_url, banner_color, bio, pronouns,
+              theme_colors, avatar_decoration, name_style, nameplate)
+  on public.profiles to authenticated;

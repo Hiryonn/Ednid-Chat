@@ -1,7 +1,7 @@
 {
   "name": "ednid-chat",
   "productName": "Midcord",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "description": "Messagerie façon Discord : serveurs, salons texte et vocaux, messages privés, amis, vidéo et partage d'écran.",
   "main": "main.js",
   "author": "Ednid Factory",

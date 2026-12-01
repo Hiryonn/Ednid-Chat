@@ -63,11 +63,15 @@ function formError() { return h('div', { class: 'form-error' }); }
 /* Petit menu flottant à côté d'un élément */
 let popoverClose = null;
 function openPopover(anchor, content, { x, y, side = 'right' } = {}) {
+  // Position de l'ancre mémorisée AVANT de fermer le menu précédent : un sous-menu
+  // (ex. Rôles depuis le clic droit) a son ancre dans ce menu, qui va disparaître.
+  let lastRect = anchor && anchor.isConnected ? anchor.getBoundingClientRect() : null;
   if (popoverClose) popoverClose();
   const el = h('div', { class: 'popover' }, content);
   document.body.append(el);
   const place = () => {
-    const r = anchor ? anchor.getBoundingClientRect() : { left: x, right: x, top: y, bottom: y, width: 0, height: 0 };
+    if (anchor && anchor.isConnected) lastRect = anchor.getBoundingClientRect();
+    const r = anchor ? lastRect || { left: 8, right: 8, top: 8, bottom: 8, width: 0, height: 0 } : { left: x, right: x, top: y, bottom: y, width: 0, height: 0 };
     const pr = el.getBoundingClientRect();
     let left = side === 'right' ? r.right + 8 : side === 'top' ? r.left : r.left;
     let top = side === 'right' ? r.top : side === 'top' ? r.top - pr.height - 8 : r.bottom + 8;
@@ -549,7 +553,10 @@ function openSettings(startTab = 'profile') {
         h('div', { class: 'pc-body' },
           applyNameStyle(h('h3', null, fake.display_name), fake.name_style), h('div', { class: 'muted' }, '@' + S.me.username, fake.pronouns ? ' · ' + fake.pronouns : ''),
           fake.status_text ? h('p', { class: 'pc-status' }, fake.status_text) : null,
-          fake.bio ? [h('div', { class: 'pc-sep' }), h('div', { class: 'pc-label' }, 'À propos de moi'), h('div', { class: 'pc-bio', html: renderMarkdown(fake.bio) })] : null)), fake));
+          fake.bio ? [h('div', { class: 'pc-sep' }), h('div', { class: 'pc-label' }, 'À propos de moi'), h('div', { class: 'pc-bio', html: renderMarkdown(fake.bio) })] : null)), fake),
+        S.v16 ? h('div', { class: 'np-preview' }, h('div', { class: 'pc-label' }, 'Dans la liste des MP de tes amis'),
+          applyNameplateId(h('div', { class: 'side-item dm' }, (() => { const a = av.cloneNode(true); a.style.width = a.style.height = '32px'; a.style.setProperty('--deco-size', '32px'); a.append(h('i', { class: 'status-dot ' + statusOf(S.me.id) })); return a; })(),
+            h('div', { class: 'dm-text' }, applyNameStyle(h('span', { class: 'ellipsis' }, fake.display_name), fake.name_style), fake.status_text ? h('small', { class: 'ellipsis' }, fake.status_text) : null)), fake.nameplate)) : null);
     };
     for (const el of [dname, pronouns, status, bio]) el.addEventListener('input', drawPreview);
     colorIn.addEventListener('input', () => { color = colorIn.value; drawPreview(); });
