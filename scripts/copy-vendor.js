@@ -8,8 +8,14 @@ const outDir = path.join(__dirname, '..', 'renderer', 'vendor');
 fs.mkdirSync(outDir, { recursive: true });
 
 function copy(pkg, files, out, required) {
-  let dir;
-  try { dir = path.dirname(require.resolve(pkg + '/package.json')); } catch {
+  // Certains paquets (livekit-client) n'exposent pas leur package.json : on regarde aussi node_modules
+  let dir = null;
+  try { dir = path.dirname(require.resolve(pkg + '/package.json')); } catch { /* exports fermés */ }
+  if (!dir) {
+    const guess = path.join(__dirname, '..', 'node_modules', ...pkg.split('/'));
+    if (fs.existsSync(guess)) dir = guess;
+  }
+  if (!dir) {
     if (required) { console.error(pkg + ' : paquet introuvable'); process.exit(1); }
     console.warn(pkg + ' : paquet absent, ignoré');
     return;

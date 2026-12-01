@@ -125,7 +125,8 @@ class SfuVoiceRoom extends VoiceRoom {
     if (key === 'camera') want = !this.videoPaused();
     if (key === 'screen') want = this.watched.has(uid) && !this.videoPaused();
     if (key === 'screen-audio') want = this.watched.has(uid);
-    if (pub.isSubscribed !== want) { try { pub.setSubscribed(want); } catch (err) { console.warn('LiveKit', err); } }
+    const desired = typeof pub.isDesired === 'boolean' ? pub.isDesired : pub.isSubscribed; // déjà demandé ?
+    if (desired !== want) { try { pub.setSubscribed(want); } catch (err) { console.warn('LiveKit', err); } }
   }
   resubscribeAll() {
     if (!this.lk) return;
