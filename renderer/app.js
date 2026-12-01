@@ -13,6 +13,7 @@ const settings = Object.assign({
   micId: '', speakerId: '', camId: '',
   noiseSuppression: true, echoCancellation: true, autoGain: true,
   denoise: true, denoiseStrength: 0.5,
+  font: '', fontSize: 15, localMutes: {},
   notifications: true, sounds: true,
   status: 'online',
   volumes: {},
@@ -837,6 +838,7 @@ async function joinVoice({ roomId, serverId = null, channelId = null, threadId =
     volumes: settings.volumes,
     outputVolume: settings.outputVolume,
     denoise: denoiseOptions(),
+    localMutes: Object.keys(settings.localMutes || {}),
     onChange: onVoiceChange,
   });
   S.voice = { room, roomId, serverId, channelId, threadId, connecting: true, known: new Set([S.me.id]) };

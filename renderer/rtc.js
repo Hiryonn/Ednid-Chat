@@ -8,7 +8,7 @@
  * personnes changent leur flux en même temps.
  */
 class VoiceRoom {
-  constructor({ sb, roomId, userId, iceServers, audio, sinkId, volumes, outputVolume, onChange, denoise }) {
+  constructor({ sb, roomId, userId, iceServers, audio, sinkId, volumes, outputVolume, onChange, denoise, localMutes }) {
     this.sb = sb;
     this.roomId = roomId;
     this.userId = userId;
@@ -25,6 +25,7 @@ class VoiceRoom {
     this.rawMic = null;
     this.pipeline = null;
     this.watched = new Set(); // personnes dont on regarde le stream (sinon image et son coupés)
+    this.localMuted = new Set(localMutes || []); // personnes rendues muettes pour soi seulement
 
     this.peers = new Map();      // userId -> pair
     this.info = new Map();       // userId -> données presence
@@ -277,8 +278,16 @@ class VoiceRoom {
 
   isScreenStream(uid, sid) { return this.info.get(uid)?.streams?.[sid] === 'screen'; }
   gainOf(uid, sid) {
+    if (this.localMuted.has(uid)) return 0;
     return this.isScreenStream(uid, sid) && !this.watched.has(uid) ? 0 : this.volumeOf(uid);
   }
+  /* Rendre quelqu'un muet pour soi (les autres l'entendent toujours) */
+  setLocalMute(uid, on) {
+    if (on) this.localMuted.add(uid); else this.localMuted.delete(uid);
+    this.applyStreamGains();
+    this.emit();
+  }
+
   /* Regarder / arrêter de regarder le stream de quelqu'un : image et son */
   setWatching(uid, on) {
     if (on) this.watched.add(uid); else this.watched.delete(uid);

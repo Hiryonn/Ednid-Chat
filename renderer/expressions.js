@@ -194,6 +194,7 @@ function applyDecoration(el, deco, size) {
 /* Style du nom : une couleur, un dégradé, un effet. Sinon la couleur du rôle. */
 function applyNameStyle(el, style, fallbackColor) {
   const st = style && typeof style === 'object' ? style : null;
+  if (st && st.font && FONTS.some(f => f[0] === st.font)) el.style.fontFamily = fontStack(st.font);
   const c1 = st && HEX.test(st.c1 || '') ? st.c1 : null;
   if (!c1) {
     if (fallbackColor) el.style.color = fallbackColor;
@@ -232,6 +233,7 @@ function nitroProfileEditor(me, onChange) {
     nameOn: HEX.test(st.c1 || ''), c1: st.c1 || '#9a80ff', gradOn: HEX.test(st.c2 || ''), c2: st.c2 || '#ff5fa2', fx: st.fx || '',
   };
   const changed = () => { draw(); onChange(); };
+  state.font = st.font || '';
   const el = h('div', { class: 'nitro-box' });
   const color = (key) => h('input', { type: 'color', value: state[key], oninput: e => { state[key] = e.target.value; onChange(); } });
   const sw = (key, label, desc) => h('label', { class: 'toggle-row' }, h('div', null, h('strong', null, label), desc ? h('small', null, desc) : null),
@@ -249,10 +251,16 @@ function nitroProfileEditor(me, onChange) {
         return tip(h('button', { type: 'button', class: 'deco-opt' + (state.deco === id ? ' active' : ''), onclick: () => { state.deco = id; changed(); } }, av), label);
       })),
       sw('nameOn', 'Style du nom', 'Couleur ou dégradé de ton nom dans les messages et les listes (remplace la couleur de rôle).'),
+      !state.nameOn ? h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Police du pseudo'),
+        h('select', { class: 'input', style: { width: 'auto' }, onchange: e => { state.font = e.target.value; onChange(); } },
+          FONTS.map(([id, label, stack]) => h('option', { value: id, selected: state.font === id, style: { fontFamily: stack } }, label)))) : null,
       state.nameOn ? h('div', { class: 'stack' },
         h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Couleur'), color('c1'),
           h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: state.gradOn, onchange: e => { state.gradOn = e.target.checked; changed(); } }), 'Dégradé vers'),
           state.gradOn ? color('c2') : null),
+        h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Police'),
+          h('select', { class: 'input', style: { width: 'auto' }, onchange: e => { state.font = e.target.value; onChange(); } },
+            FONTS.map(([id, label, stack]) => h('option', { value: id, selected: state.font === id, style: { fontFamily: stack } }, label)))),
         h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Effet'),
           h('select', { class: 'input', style: { width: 'auto' }, onchange: e => { state.fx = e.target.value; onChange(); } },
             NAME_EFFECTS.map(([id, label]) => h('option', { value: id, selected: state.fx === id }, label))))) : null,
@@ -265,7 +273,7 @@ function nitroProfileEditor(me, onChange) {
       return {
         theme_colors: state.themeOn ? [state.t1, state.t2] : null,
         avatar_decoration: state.deco || null,
-        name_style: state.nameOn ? { c1: state.c1, c2: state.gradOn ? state.c2 : null, fx: state.fx || null } : null,
+        name_style: state.nameOn || state.font ? { c1: state.nameOn ? state.c1 : null, c2: state.nameOn && state.gradOn ? state.c2 : null, fx: state.nameOn ? state.fx || null : null, font: state.font || null } : null,
       };
     },
   };

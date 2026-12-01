@@ -187,7 +187,7 @@ function voiceUserList(c) {
   const live = S.voice && S.voice.roomId === room && !S.voice.connecting ? S.voice.room : null;
   return h('div', { class: 'voice-users' }, users.map(u => {
     const speaking = live ? live.speaking.has(u.id) : false;
-    return h('div', { class: 'voice-user', onclick: e => { e.stopPropagation(); openProfileCard(u.id, e.currentTarget); } },
+    return h('div', { class: 'voice-user', 'data-user': u.id, 'data-sid': c.server_id, onclick: e => { e.stopPropagation(); openProfileCard(u.id, e.currentTarget); } },
       avatarEl(u.id, 22, { speaking, sid: c.server_id }),
       h('span', { class: 'ellipsis' }, displayName(u.id, c.server_id)),
       h('span', { class: 'vu-icons' },
@@ -197,6 +197,7 @@ function voiceUserList(c) {
           else openChannel(c);
         } }, 'LIVE'), live && u.id !== S.me.id ? 'Regarder le stream' : 'Rejoindre pour regarder') : null,
         u.video ? icon('video', 14) : null,
+        u.id !== S.me.id && isLocalMuted(u.id) ? tip(h('span', { class: 'local-mute' }, icon('volume', 14)), 'Muet pour toi') : null,
         u.deafened ? icon('headphonesOff', 14) : u.muted ? icon('micOff', 14) : null));
   }));
 }
@@ -396,11 +397,7 @@ function createTile(key) {
     S.stageFocus = S.stageFocus === key ? null : key;
     renderStage();
   });
-  el.addEventListener('contextmenu', e => {
-    e.preventDefault();
-    const uid = key.split(':')[0];
-    if (uid !== S.me.id) openVolumeMenu(uid, e.clientX, e.clientY);
-  });
+  el.dataset.user = key.split(':')[0]; // clic droit : menu du membre (fonts.js)
   const t = { el, video, key, avatarFor: null };
   tiles.set(key, t);
   return t;
@@ -634,7 +631,7 @@ function messageEl(m, compact, names) {
   else if (xp) {
     const av = h('div', { class: 'server-icon xp-icon', style: { width: '40px', height: '40px' } }, xp.icon ? h('img', { src: xp.icon, alt: '' }) : h('span', null, initials(xp.server)));
     row.append(h('div', { class: 'msg-avatar' }, av));
-  } else row.append(h('div', { class: 'msg-avatar', onclick: e => openProfileCard(m.author_id, e.currentTarget) }, avatarEl(m.author_id, 40, { sid })));
+  } else row.append(h('div', { class: 'msg-avatar', 'data-user': m.author_id, 'data-sid': sid || '', onclick: e => openProfileCard(m.author_id, e.currentTarget) }, avatarEl(m.author_id, 40, { sid })));
 
   const bodyEl = h('div', { class: 'msg-body' });
   if (!compact && xp) {
@@ -646,7 +643,7 @@ function messageEl(m, compact, names) {
   } else if (!compact) {
     bodyEl.append(h('div', { class: 'msg-head' },
       styledName(m.author_id, displayName(m.author_id, sid), sid ? (roleColor(sid, m.author_id) || '') : colorFor(m.author_id),
-        { class: 'author', onclick: e => openProfileCard(m.author_id, e.currentTarget) }),
+        { class: 'author', 'data-user': m.author_id, 'data-sid': sid || '', onclick: e => openProfileCard(m.author_id, e.currentTarget) }),
       h('span', { class: 'time' }, fmtDate(m.created_at)),
       m.pinned ? tip(h('span', { class: 'pin-mark' }, icon('pin', 12)), 'Message épinglé') : null,
       m.published_at ? tip(h('span', { class: 'xp-tag pub' }, icon('megaphone', 11), 'PUBLIÉ'), 'Publié vers les serveurs qui suivent ce salon') : null));
@@ -1019,7 +1016,7 @@ function renderMembers() {
   const s = serverById(sid);
   const ids = S.members.get(sid) || [];
   const sortFn = (a, b) => displayName(a, sid).localeCompare(displayName(b, sid));
-  const row = id => h('div', { class: 'member' + (statusOf(id) === 'offline' ? ' offline' : ''), onclick: e => openProfileCard(id, e.currentTarget) },
+  const row = id => h('div', { class: 'member' + (statusOf(id) === 'offline' ? ' offline' : ''), 'data-user': id, 'data-sid': sid || '', onclick: e => openProfileCard(id, e.currentTarget) },
     avatarEl(id, 32, { status: true, sid }),
     h('div', { class: 'member-text' },
       applyNameStyle(h('span', { class: 'ellipsis' }, displayName(id, sid),

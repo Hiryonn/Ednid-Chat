@@ -16,6 +16,8 @@ Messagerie façon Discord pour la suite Ednid Factory : serveurs, salons texte e
 - **Amis** : demandes par nom d'utilisateur, acceptation, liste en ligne, messages privés.
 - **Vocal** : salons vocaux et appels privés avec sonnerie, détection de la voix, couper le micro / sourdine, volume par personne (clic droit), suppression du bruit et de l'écho.
 - **Suppression de bruit avancée** (Paramètres → Voix et vidéo) : retire le bruit de fond constant (ventilateur, PC, clim) et coupe le micro entre les phrases (clavier, souris), avec une intensité réglable et un bouton « M'écouter ». Calculée sur le PC (`renderer/denoise.js`).
+- **Polices** (Paramètres → Apparence) : 18 polices, import d'une police perso (.ttf, .otf, .woff, .woff2) et taille du texte, pour soi ; police du pseudo visible par tous (Mon profil → Personnalisation).
+- **Clic droit sur un membre** (salon vocal, appel, liste des membres, messages) : voir le profil, message, volume, le rendre muet pour soi, regarder son stream, et pour les modérateurs vue modération, exclure, rôles, expulser, bannir.
 - **Streams à la demande** : un partage d'écran n'est pas affiché tant qu'on ne clique pas sur « Regarder le stream » (ni image ni son) ; « Arrêter de regarder » le referme.
 - **Vidéo** : caméra et **partage d'écran** (écran entier ou fenêtre, avec le son du PC), vignette agrandie et plein écran.
 - **Notifications** : messages privés, mentions et appels, badges non lus, sons, réduction dans la zone de notification à la fermeture.

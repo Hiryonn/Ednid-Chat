@@ -499,7 +499,7 @@ function openSettings(startTab = 'profile') {
       h('div', { class: 'set-cat' }, 'Paramètres'),
       item('profile', 'Mon profil'), item('account', 'Mon compte'), item('servers', 'Profils de serveur'),
       h('div', { class: 'set-cat sub' }, 'Appli'),
-      item('voice', 'Voix et vidéo'), item('notif', 'Notifications'),
+      item('voice', 'Voix et vidéo'), item('appearance', 'Apparence'), item('notif', 'Notifications'),
       h('div', { class: 'menu-sep' }),
       h('button', { type: 'button', class: 'set-item danger', onclick: async () => { if (await confirmModal('Déconnexion', 'Te déconnecter de Midcord ?', 'Se déconnecter', true)) logout(); } }, 'Se déconnecter'),
       h('div', { class: 'set-version', id: 'set-version' }));
@@ -509,6 +509,7 @@ function openSettings(startTab = 'profile') {
     if (tab === 'servers') drawServerProfiles();
     if (tab === 'voice') drawVoice();
     if (tab === 'notif') drawNotif();
+    if (tab === 'appearance') drawAppearancePane(pane);
   };
 
   /* Profil : avatar, bannière, couleur, nom, pronoms, statut, bio + aperçu en direct */
@@ -771,7 +772,7 @@ function openSettings(startTab = 'profile') {
       h('h3', null, 'Vidéo'),
       h('div', { class: 'stack' }, h('label', null, 'Caméra'), select('videoinput', settings.camId, v => { settings.camId = v; saveSettings(); }, devices)),
       camBox, h('div', null, camBtn),
-      h('p', { class: 'muted small' }, 'Raccourcis : Ctrl+Maj+M couper le micro, Ctrl+Maj+D sourdine. Clic droit sur quelqu\'un dans un appel pour régler son volume (jusqu\'à 200 %).'));
+      h('p', { class: 'muted small' }, 'Raccourcis : Ctrl+Maj+M couper le micro, Ctrl+Maj+D sourdine. Clic droit sur quelqu\'un (salon vocal, appel, liste des membres) : profil, volume jusqu\'à 200 %, le rendre muet pour toi, modération.'));
     startTest();
   };
 

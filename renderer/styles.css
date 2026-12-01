@@ -16,9 +16,9 @@
   --red: #f0464a;
   --yellow: #f0b232;
   --radius: 10px;
-  font-family: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+  font-family: var(--app-font, "Segoe UI", "Inter", system-ui, -apple-system, sans-serif);
   color: var(--text);
-  font-size: 15px;
+  font-size: var(--app-size, 15px);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg-1); overflow: hidden; }
@@ -966,3 +966,20 @@ h3.clickable:hover { text-decoration: underline; }
 /* Suppression de bruit */
 .denoise-box { border: 1px solid rgba(154, 128, 255, .35); background: rgba(124, 92, 255, .06); border-radius: 12px; padding: 4px 14px 12px; display: flex; flex-direction: column; gap: 8px; }
 .denoise-box input[type=range] { accent-color: var(--accent); }
+
+/* Polices et menu des membres */
+.font-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.font-card { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 10px; background: var(--bg-1); border: 2px solid transparent; color: var(--text); }
+.font-card:hover { border-color: #4a4b55; }
+.font-card.active { border-color: var(--accent); background: rgba(124, 92, 255, .12); }
+.font-card strong { font-size: 16px; }
+.font-card span { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.font-preview { background: var(--bg-1); border-radius: 10px; padding: 12px 14px; }
+.user-menu { min-width: 240px; }
+.um-head { display: flex; align-items: center; gap: 10px; padding: 6px 8px; }
+.um-vol { padding: 6px 10px; display: flex; flex-direction: column; gap: 4px; }
+.um-vol input { width: 100%; accent-color: var(--accent); }
+.um-check { cursor: pointer; text-transform: none; letter-spacing: normal; font-weight: 500; font-size: 14px; color: var(--text-2); margin: 0; }
+.um-check input { accent-color: var(--red); }
+.local-mute { color: var(--red); display: inline-flex; position: relative; }
+.local-mute::after { content: ''; position: absolute; left: -1px; right: -1px; top: 50%; height: 2px; background: var(--red); transform: rotate(-45deg); }
