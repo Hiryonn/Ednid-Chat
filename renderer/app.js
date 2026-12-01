@@ -236,6 +236,7 @@ async function startApp(session) {
   S.v13 = !(await sb.from('posts').select('id').limit(1)).error;
 
   S.v16 = !!S.me && 'nameplate' in S.me; // 1.6 : colonne profiles.nameplate présente
+  S.v17 = !!S.me && 'custom_frame' in S.me; // 1.7 : cadres et nameplates importés
   await loadPrefs(); // 1.5 : préférences synchronisées (dossiers, notifications) — renderer/notify.js
   renderShell();
   if (S.v13 && !S.v15) setTimeout(() => toast('Sondages, fils, évènements, soundboard et webhooks arrivent dès que le fichier supabase/schema.sql est relancé dans Supabase.', 'info', 9000), 1500);

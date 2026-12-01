@@ -546,7 +546,7 @@ function openSettings(startTab = 'profile') {
       const avatarUrl = pic.file ? URL.createObjectURL(pic.file) : S.me.avatar_url;
       const av = h('div', { class: 'avatar', style: { width: '80px', height: '80px', background: avatarUrl ? '' : colorFor(S.me.id) } },
         avatarUrl ? h('img', { src: avatarUrl }) : h('span', { style: { fontSize: '32px' } }, initials(fake.display_name)));
-      applyDecoration(av, fake.avatar_decoration, 80);
+      applyDecoration(av, fake.avatar_decoration, 80, fake.custom_frame);
       preview.replaceChildren(applyProfileTheme(h('div', { class: 'profile-card' },
         h('div', { class: 'pc-banner', style: bannerStyle(fake, S.me.id) }),
         h('div', { class: 'pc-avatar' }, av),
@@ -555,8 +555,8 @@ function openSettings(startTab = 'profile') {
           fake.status_text ? h('p', { class: 'pc-status' }, fake.status_text) : null,
           fake.bio ? [h('div', { class: 'pc-sep' }), h('div', { class: 'pc-label' }, 'À propos de moi'), h('div', { class: 'pc-bio', html: renderMarkdown(fake.bio) })] : null)), fake),
         S.v16 ? h('div', { class: 'np-preview' }, h('div', { class: 'pc-label' }, 'Dans la liste des MP de tes amis'),
-          applyNameplateId(h('div', { class: 'side-item dm' }, (() => { const a = av.cloneNode(true); a.style.width = a.style.height = '32px'; a.style.setProperty('--deco-size', '32px'); a.append(h('i', { class: 'status-dot ' + statusOf(S.me.id) })); return a; })(),
-            h('div', { class: 'dm-text' }, applyNameStyle(h('span', { class: 'ellipsis' }, fake.display_name), fake.name_style), fake.status_text ? h('small', { class: 'ellipsis' }, fake.status_text) : null)), fake.nameplate)) : null);
+          applyNameplateBgRow(h('div', { class: 'side-item dm' }, (() => { const a = av.cloneNode(true); a.style.width = a.style.height = '32px'; a.style.setProperty('--deco-size', '32px'); a.append(h('i', { class: 'status-dot ' + statusOf(S.me.id) })); return a; })(),
+            h('div', { class: 'dm-text' }, applyNameStyle(h('span', { class: 'ellipsis' }, fake.display_name), fake.name_style), fake.status_text ? h('small', { class: 'ellipsis' }, fake.status_text) : null)), nameplateBgOf(fake))) : null);
     };
     for (const el of [dname, pronouns, status, bio]) el.addEventListener('input', drawPreview);
     colorIn.addEventListener('input', () => { color = colorIn.value; drawPreview(); });

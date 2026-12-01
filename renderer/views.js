@@ -13,7 +13,7 @@ function avatarEl(userId, size = 32, { status = false, speaking = false, sid = n
     el.append(h('span', { style: { fontSize: Math.round(size * 0.4) + 'px' } }, initials(p.display_name || p.username)));
   }
   if (status) el.append(h('i', { class: 'status-dot ' + statusOf(userId) }));
-  return applyDecoration(el, p.avatar_decoration, size);
+  return applyDecoration(el, p.avatar_decoration, size, p.custom_frame);
 }
 
 function serverIconEl(s, size = 48) {
@@ -211,7 +211,8 @@ function renderUserPanel() {
   if (!el || !S.me) return;
   const muted = S.voice && !S.voice.connecting ? S.voice.room.muted : S.selfMuted;
   const deaf = S.voice && !S.voice.connecting ? S.voice.room.deafened : S.selfDeafened;
-  el.classList.toggle('has-np', !!(profile(S.me.id).nameplate && nameplateBg(profile(S.me.id).nameplate)) && settings.showNameplates !== false);
+  const myNp = nameplateBgOf(profile(S.me.id));
+  el.classList.toggle('has-np', !!myNp && settings.showNameplates !== false);
   const me = h('div', { class: 'me', onclick: e => openStatusMenu(e.currentTarget) },
     avatarEl(S.me.id, 34, { status: true }),
     h('div', { class: 'me-text' },
@@ -221,8 +222,7 @@ function renderUserPanel() {
     tip(h('button', { class: 'icon-btn' + (muted ? ' danger' : ''), onclick: toggleMute }, icon(muted ? 'micOff' : 'mic', 20)), muted ? 'Réactiver le micro' : 'Couper le micro'),
     tip(h('button', { class: 'icon-btn' + (deaf ? ' danger' : ''), onclick: toggleDeafen }, icon(deaf ? 'headphonesOff' : 'headphones', 20)), deaf ? 'Réactiver le son' : 'Mettre en sourdine'),
     tip(h('button', { class: 'icon-btn', onclick: () => openSettings() }, icon('settings', 20)), 'Paramètres'));
-  const np = profile(S.me.id).nameplate;
-  if (np && nameplateBg(np) && settings.showNameplates !== false) el.prepend(h('i', { class: 'np-layer', style: { backgroundImage: nameplateBg(np) } }));
+  if (myNp && settings.showNameplates !== false) el.prepend(h('i', { class: 'np-layer', style: { backgroundImage: myNp } }));
 }
 
 function voicePlaceName() {

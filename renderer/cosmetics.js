@@ -130,9 +130,15 @@ function nameplateBg(id) {
   return npCache.get(id);
 }
 /* Ajoute le décor derrière une ligne (MP, membres, amis, panneau du bas) */
-function applyNameplate(row, uid) { return applyNameplateId(row, profile(uid).nameplate); }
-function applyNameplateId(row, id) {
-  const bg = id && nameplateBg(id);
+/* Nameplate d'un profil : importée (Better Midcord Studio) ou de la collection */
+function nameplateBgOf(p) {
+  if (!p) return null;
+  if (validCustomUrl(p.custom_nameplate)) return `url("${p.custom_nameplate}")`;
+  return p.nameplate ? nameplateBg(p.nameplate) : null;
+}
+function applyNameplate(row, uid) { return applyNameplateBgRow(row, nameplateBgOf(profile(uid))); }
+function applyNameplateId(row, id) { return applyNameplateBgRow(row, id && nameplateBg(id)); }
+function applyNameplateBgRow(row, bg) {
   if (!bg || settings.showNameplates === false) return row;
   row.classList.add('has-np');
   row.prepend(h('i', { class: 'np-layer', style: { backgroundImage: bg } }));
@@ -188,4 +194,74 @@ function frameBg(id) {
   if (!f) return null;
   if (!frameCache.has(id)) frameCache.set(id, svgUri(100, 100, f.svg(), 'xMidYMid meet'));
   return frameCache.get(id);
+}
+
+/* =====================================================================
+ *  Midcord 1.7 — cadres et nameplates importés (Better Midcord Studio)
+ *  Le fichier .mcframe / .mcplate est vérifié, nettoyé, puis mis en ligne
+ *  avec ton profil : tout le monde voit ta création sur toi.
+ * ===================================================================== */
+const CUSTOM_PREFIX = () => String(CFG.supabaseUrl || '').replace(/\/$/, '') + '/storage/v1/object/public/attachments/';
+function validCustomUrl(u) {
+  return typeof u === 'string' && u.length < 600 && !!CFG.supabaseUrl && u.startsWith(CUSTOM_PREFIX()) && !/["'()\\\s]/.test(u);
+}
+
+/* Retire tout ce qui pourrait agir ou charger quelque chose depuis Internet */
+function sanitizeSvg(text) {
+  const doc = new DOMParser().parseFromString(String(text), 'image/svg+xml');
+  const root = doc.documentElement;
+  if (!root || root.nodeName.toLowerCase() !== 'svg' || doc.querySelector('parsererror')) throw new Error('Dessin illisible dans ce fichier.');
+  const BAD = ['script', 'foreignobject', 'iframe', 'object', 'embed', 'audio', 'video', 'style', 'link', 'meta', 'a', 'handler', 'listener', 'set'];
+  for (const el of [...root.querySelectorAll('*')]) {
+    if (BAD.includes(el.localName.toLowerCase())) { el.remove(); continue; }
+    for (const at of [...el.attributes]) {
+      const n = at.name.toLowerCase(), v = at.value.trim();
+      if (n.startsWith('on')) el.removeAttribute(at.name);
+      else if (n === 'href' || n === 'xlink:href') {
+        if (!(v.startsWith('#') || /^data:image\/(png|gif|webp|jpeg);base64,[a-z0-9+/=\s]+$/i.test(v))) el.removeAttribute(at.name);
+      } else if (/url\(\s*['"]?\s*(?!#)/i.test(v)) el.removeAttribute(at.name);
+      else if (n === 'style' && /@import|expression|javascript:/i.test(v)) el.removeAttribute(at.name);
+    }
+  }
+  for (const at of [...root.attributes]) if (at.name.toLowerCase().startsWith('on')) root.removeAttribute(at.name);
+  root.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  return new XMLSerializer().serializeToString(root);
+}
+
+const CUSTOM_FORMATS = { frame: 'midcord-frame', plate: 'midcord-nameplate' };
+/* Ouvre un fichier, le vérifie et le met en ligne. Renvoie { url, name, author } */
+function importCosmetic(kind) {
+  return new Promise((resolve, reject) => {
+    const input = h('input', { type: 'file', accept: kind === 'frame' ? '.mcframe,application/json' : '.mcplate,application/json' });
+    input.addEventListener('change', async () => {
+      const f = input.files[0];
+      if (!f) return resolve(null);
+      try {
+        if (f.size > 4 * 1024 * 1024) throw new Error('Fichier trop gros (4 Mo maximum).');
+        let j;
+        try { j = JSON.parse(await f.text()); } catch { throw new Error(`Ce fichier n’est pas ${kind === 'frame' ? 'un cadre' : 'une nameplate'} de Better Midcord Studio.`); }
+        if (!j || j.format !== CUSTOM_FORMATS[kind]) {
+          if (j && j.format === CUSTOM_FORMATS[kind === 'frame' ? 'plate' : 'frame']) throw new Error(kind === 'frame' ? 'C’est une nameplate : utilise « Importer une nameplate ».' : 'C’est un cadre : utilise « Importer un cadre ».');
+          throw new Error(`Ce fichier n’est pas ${kind === 'frame' ? 'un cadre' : 'une nameplate'} de Better Midcord Studio.`);
+        }
+        let blob, ext;
+        const m = /^data:image\/(png|gif|webp|jpeg);base64,([a-z0-9+/=]+)$/i.exec(j.image || '');
+        if (m) {
+          const bin = atob(m[2]);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          blob = new Blob([bytes], { type: 'image/' + m[1].toLowerCase() });
+          ext = m[1].toLowerCase() === 'jpeg' ? 'jpg' : m[1].toLowerCase();
+        } else if (typeof j.svg === 'string' && j.svg.includes('<svg')) {
+          blob = new Blob([sanitizeSvg(j.svg)], { type: 'image/svg+xml' });
+          ext = 'svg';
+        } else throw new Error('Ce fichier ne contient pas de dessin.');
+        if (blob.size > 2 * 1024 * 1024) throw new Error('Dessin trop lourd (2 Mo maximum).');
+        const up = await uploadFile(new File([blob], `${kind === 'frame' ? 'cadre' : 'nameplate'}.${ext}`, { type: blob.type }));
+        if (!validCustomUrl(up.url)) throw new Error('Envoi refusé.');
+        resolve({ url: up.url, name: String(j.name || '').slice(0, 40), author: String(j.author || '').slice(0, 40) });
+      } catch (ex) { reject(ex); }
+    });
+    input.click();
+  });
 }

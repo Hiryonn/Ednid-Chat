@@ -1599,3 +1599,19 @@ exception when duplicate_object then null; end $$;
 grant update (username, display_name, avatar_url, status_text, banner_url, banner_color, bio, pronouns,
               theme_colors, avatar_decoration, name_style, nameplate)
   on public.profiles to authenticated;
+
+-- =====================================================================
+--  VERSION 1.7 — cadres et nameplates importés (Better Midcord Studio)
+--  Le dessin est mis en ligne dans « attachments » ; le profil garde son adresse.
+-- =====================================================================
+alter table public.profiles add column if not exists custom_frame text;
+alter table public.profiles add column if not exists custom_nameplate text;
+do $$ begin
+  alter table public.profiles add constraint profiles_custom_frame_url check (custom_frame is null or (char_length(custom_frame) <= 600 and custom_frame like '%/storage/v1/object/public/attachments/%'));
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table public.profiles add constraint profiles_custom_nameplate_url check (custom_nameplate is null or (char_length(custom_nameplate) <= 600 and custom_nameplate like '%/storage/v1/object/public/attachments/%'));
+exception when duplicate_object then null; end $$;
+grant update (username, display_name, avatar_url, status_text, banner_url, banner_color, bio, pronouns,
+              theme_colors, avatar_decoration, name_style, nameplate, custom_frame, custom_nameplate)
+  on public.profiles to authenticated;

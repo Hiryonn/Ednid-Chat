@@ -187,7 +187,13 @@ const DECORATIONS = [
 const NAME_EFFECTS = [['', 'Aucun'], ['glow', 'Lueur'], ['shimmer', 'Scintillement'], ['pulse', 'Pulsation']];
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
-function applyDecoration(el, deco, size) {
+function applyDecoration(el, deco, size, custom) {
+  if (custom && validCustomUrl(custom) && size >= 20) {
+    el.classList.add('deco', 'deco-v2', 'deco-custom');
+    el.style.setProperty('--deco-size', size + 'px');
+    el.append(h('i', { class: 'deco-art', style: { backgroundImage: `url("${custom}")` } }));
+    return el;
+  }
   if (!deco || !DECORATIONS.some(d => d[0] === deco) || size < 24) return el;
   el.classList.add('deco', 'deco-' + deco);
   el.style.setProperty('--deco-size', size + 'px');
@@ -236,6 +242,8 @@ function nitroProfileEditor(me, onChange) {
     t1: theme[0] || '#5b3df5', t2: theme[1] || '#ff5fa2',
     deco: me.avatar_decoration || '',
     np: me.nameplate || '',
+    cf: validCustomUrl(me.custom_frame) ? me.custom_frame : '', cfName: LS.get('cfName', ''),
+    cp: validCustomUrl(me.custom_nameplate) ? me.custom_nameplate : '', cpName: LS.get('cpName', ''),
     nameOn: HEX.test(st.c1 || ''), c1: st.c1 || '#9a80ff', gradOn: HEX.test(st.c2 || ''), c2: st.c2 || '#ff5fa2', fx: st.fx || '',
   };
   const changed = () => { draw(); onChange(); };
@@ -244,6 +252,29 @@ function nitroProfileEditor(me, onChange) {
   const color = (key) => h('input', { type: 'color', value: state[key], oninput: e => { state[key] = e.target.value; onChange(); } });
   const sw = (key, label, desc) => h('label', { class: 'toggle-row' }, h('div', null, h('strong', null, label), desc ? h('small', null, desc) : null),
     h('input', { type: 'checkbox', class: 'switch', checked: state[key], onchange: e => { state[key] = e.target.checked; changed(); } }));
+  /* Ligne « Importer » (fichiers de Better Midcord Studio) */
+  const customRow = kind => {
+    const key = kind === 'frame' ? 'cf' : 'cp', nameKey = kind === 'frame' ? 'cfName' : 'cpName';
+    const url = state[key];
+    const busy = state.busy === kind;
+    const sample = kind === 'frame'
+      ? (() => { const av = h('div', { class: 'avatar', style: { width: '40px', height: '40px', background: colorFor(me.id) } }, me.avatar_url ? h('img', { src: me.avatar_url }) : null, h('i', { class: 'status-dot online' })); return applyDecoration(av, null, 40, url); })()
+      : applyNameplateBgRow(h('div', { class: 'np-sample' }, h('span', { class: 'ellipsis' }, state[nameKey] || 'Nameplate importée')), `url("${url}")`);
+    return h('div', { class: 'custom-row' + (url ? ' active' : '') },
+      url ? sample : h('div', { class: 'custom-ico' }, icon('upload', 18)),
+      h('div', { class: 'grow' },
+        h('strong', null, url ? (state[nameKey] || (kind === 'frame' ? 'Cadre importé' : 'Nameplate importée')) : (kind === 'frame' ? 'Ton propre cadre' : 'Ta propre nameplate')),
+        h('small', null, url ? 'Importé depuis un fichier · visible par tout le monde' : `Un fichier ${kind === 'frame' ? '.mcframe' : '.mcplate'} créé avec Better Midcord Studio (dans le launcher) ou reçu d’un ami.`)),
+      url ? h('button', { type: 'button', class: 'btn small ghost', onclick: () => { state[key] = ''; changed(); } }, 'Retirer') : null,
+      h('button', { type: 'button', class: 'btn small', disabled: busy, onclick: async () => {
+        state.busy = kind; draw();
+        try {
+          const r = await importCosmetic(kind);
+          if (r) { state[key] = r.url; state[nameKey] = r.name + (r.author ? ' · ' + r.author : ''); LS.set(nameKey, state[nameKey]); toast('Importé : clique sur « Enregistrer » pour le garder.', 'info'); }
+        } catch (ex) { toast(ex.message || String(ex), 'error'); }
+        state.busy = null; changed();
+      } }, busy ? 'Envoi…' : kind === 'frame' ? 'Importer un cadre' : 'Importer une nameplate'));
+  };
   const draw = () => {
     el.replaceChildren(
       h('div', { class: 'nitro-title' }, icon('sparkles', 16), 'Personnalisation', h('span', { class: 'nitro-free' }, 'Offert')),
@@ -257,16 +288,18 @@ function nitroProfileEditor(me, onChange) {
             me.avatar_url ? h('img', { src: me.avatar_url }) : h('span', { style: { fontSize: '15px' } }, initials(me.display_name || me.username)));
           av.append(h('i', { class: 'status-dot online' }));
           applyDecoration(av, id, 40);
-          return tip(h('button', { type: 'button', class: 'deco-opt' + (state.deco === id ? ' active' : ''), onclick: () => { state.deco = id; changed(); } }, av), label);
+          return tip(h('button', { type: 'button', class: 'deco-opt' + (state.deco === id && !state.cf ? ' active' : ''), onclick: () => { state.deco = id; state.cf = ''; changed(); } }, av), label);
         }))]),
+      S.v17 ? customRow('frame') : null,
       S.v16 ? [
         h('label', null, 'Nameplate'),
         h('p', { class: 'muted small' }, 'Un décor derrière ton pseudo, que tes amis voient dans leur liste de MP, la liste des membres et ta barre du bas.'),
         ...[1, 2].map(set => [
           h('div', { class: 'deco-set' }, set === 1 ? 'Collection 1' : 'Collection 2 · animée'),
           h('div', { class: 'np-grid' }, (set === 1 ? [['', 'Aucune']] : []).concat(Object.entries(NAMEPLATES).filter(([, n]) => n.set === set).map(([id, n]) => [id, n.label])).map(([id, label]) =>
-            h('button', { type: 'button', class: 'np-opt' + (state.np === id ? ' active' : ''), onclick: () => { state.np = id; changed(); } },
+            h('button', { type: 'button', class: 'np-opt' + (state.np === id && !state.cp ? ' active' : ''), onclick: () => { state.np = id; state.cp = ''; changed(); } },
               applyNameplateId(h('div', { class: 'np-sample' }, h('span', { class: 'ellipsis' }, label)), id))))]),
+        S.v17 ? customRow('plate') : null,
       ] : null,
       sw('nameOn', 'Style du nom', 'Couleur ou dégradé de ton nom dans les messages et les listes (remplace la couleur de rôle).'),
       !state.nameOn ? h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Police du pseudo'),
@@ -292,6 +325,7 @@ function nitroProfileEditor(me, onChange) {
         theme_colors: state.themeOn ? [state.t1, state.t2] : null,
         avatar_decoration: state.deco || null,
         ...(S.v16 ? { nameplate: state.np || null } : {}),
+        ...(S.v17 ? { custom_frame: state.cf || null, custom_nameplate: state.cp || null } : {}),
         name_style: state.nameOn || state.font ? { c1: state.nameOn ? state.c1 : null, c2: state.nameOn && state.gradOn ? state.c2 : null, fx: state.nameOn ? state.fx || null : null, font: state.font || null } : null,
       };
     },

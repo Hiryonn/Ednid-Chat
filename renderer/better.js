@@ -262,6 +262,7 @@ function drawBetterPane(pane, tab = 'themes') {
   pane.replaceChildren(
     h('h2', null, icon('sparkles', 20), ' Better Midcord'),
     h('p', { class: 'muted small' }, 'Thèmes, CSS perso et plugins, comme BetterDiscord, mais intégrés à Midcord : rien à installer à côté.'),
+    h('div', { class: 'studio-tip' }, icon('sparkles', 16), h('span', null, h('strong', null, 'Better Midcord Studio'), ' (dans le launcher Ednid Factory) : crée tes thèmes avec un aperçu en direct, et tes propres cadres et nameplates.')),
     tabs, body);
   const redraw = () => drawBetterPane(pane, tab);
   const onChange = () => { if (pane.isConnected) redraw(); else window.removeEventListener('bm-changed', onChange); };
