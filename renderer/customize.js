@@ -203,21 +203,42 @@ function drawCustomizePane(pane, openProfileTab) {
         h('div', null, h('strong', null, 'Crée les tiens'), h('small', null, 'L’appli Better Midcord (dans le launcher Ednid Factory) dessine des cadres et des nameplates sur mesure, à importer ici.'))) : null);
   };
 
+  // Enregistrement : la requête a 20 s pour répondre, l'erreur exacte reste affichée dans la barre
+  let saveError = '';
+  const save = async () => {
+    if (saving || !CZ.dirty) return;
+    saving = true; saveError = ''; drawBar();
+    try {
+      const patch = czValue(s);
+      const req = sb.from('profiles').update(patch).eq('id', S.me.id).select().single();
+      const timeout = new Promise((_, no) => setTimeout(() => no(new Error('Le serveur ne répond pas (20 s). Vérifie ta connexion puis réessaie.')), 20000));
+      const { data, error } = await Promise.race([req, timeout]);
+      if (error) throw error;
+      if (data) { S.me = data; S.profiles.set(data.id, data); }
+      base = { ...s, busy: null };
+      CZ.dirty = false;
+      toast('Personnalisation enregistrée : tout le monde la voit.', 'info');
+      try { renderAllSoft(); } catch (ex) { console.warn('Personnalisation : rafraîchissement', ex); }
+    } catch (ex) {
+      console.error('Personnalisation : enregistrement impossible', ex);
+      saveError = friendlyError(ex) || String(ex && ex.message || ex);
+    }
+    saving = false; drawBar();
+  };
   const drawBar = () => {
     bar.classList.toggle('show', CZ.dirty);
-    bar.replaceChildren(h('span', { class: 'grow' }, 'Attention, tu as des modifications non enregistrées !'),
-      h('button', { type: 'button', class: 'btn small ghost', onclick: () => { s = { ...base }; changed(); } }, 'Réinitialiser'),
-      h('button', { type: 'button', class: 'btn small green', disabled: saving, onclick: async () => {
-        saving = true; drawBar();
-        try {
-          if (S.v13) await updateProfile(czValue(s));
-          base = { ...s, busy: null };
-          CZ.dirty = false;
-          toast('Personnalisation enregistrée : tout le monde la voit.', 'info');
-        } catch (ex) { toast(friendlyError(ex), 'error'); }
-        saving = false; drawBar();
-      } }, saving ? 'Enregistrement…' : 'Enregistrer'));
+    bar.classList.toggle('error', !!saveError);
+    bar.replaceChildren(
+      h('span', { class: 'grow' }, saveError ? h('span', { class: 'cz-save-err' }, 'Pas enregistré : ' + saveError) : saving ? 'Enregistrement…' : 'Attention, tu as des modifications non enregistrées !'),
+      h('button', { type: 'button', class: 'btn small ghost', disabled: saving, onclick: () => { saveError = ''; s = { ...base }; changed(); } }, 'Réinitialiser'),
+      h('button', { type: 'button', class: 'btn small green', disabled: saving, onclick: save }, saving ? 'Enregistrement…' : saveError ? 'Réessayer' : 'Enregistrer'));
   };
+  // Ctrl+S enregistre aussi (tant que la page est ouverte)
+  const onKey = e => {
+    if (!pane.isConnected || !pane.querySelector('.cz')) return document.removeEventListener('keydown', onKey, true);
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
+  };
+  document.addEventListener('keydown', onKey, true);
 
   CZ.dirty = false;
   pane.replaceChildren(h('div', { class: 'cz' },

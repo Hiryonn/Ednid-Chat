@@ -1390,6 +1390,9 @@ select.am-num { width: auto; }
 .cz-savebar { position: sticky; bottom: 16px; margin: -70px 36px 16px; display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 18px; border-radius: 12px;
   background: #0d0e12; box-shadow: 0 10px 30px rgba(0, 0, 0, .55); font-weight: 600; transform: translateY(140%); opacity: 0; pointer-events: none; transition: transform .25s, opacity .25s; z-index: 5; }
 .cz-savebar.show { transform: none; opacity: 1; pointer-events: auto; }
+.cz-savebar { z-index: 40; }
+.cz-savebar.error { background: #3a1214; box-shadow: 0 0 0 1px #da373c, 0 10px 30px rgba(0, 0, 0, .55); }
+.cz-save-err { color: #ffb4b4; }
 .cz-link { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; text-align: left; margin-top: 6px;
   background: linear-gradient(135deg, rgba(124, 92, 255, .16), rgba(235, 69, 158, .1)); border: 1px solid rgba(154, 128, 255, .3); }
 .cz-link:hover { border-color: var(--accent); }

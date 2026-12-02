@@ -576,8 +576,10 @@ function openSettings(startTab = 'profile') {
     };
     for (const el of [dname, pronouns, status, bio]) el.addEventListener('input', drawPreview);
     colorIn.addEventListener('input', () => { color = colorIn.value; drawPreview(); });
-    pane.addEventListener('change', drawPreview);
-    pane.addEventListener('click', () => setTimeout(drawPreview, 0));
+    // seulement tant que l'onglet « Mon profil » est affiché (le panneau sert aussi aux autres onglets)
+    const onPane = () => { if (tab === 'profile' && preview.isConnected) drawPreview(); };
+    pane.addEventListener('change', onPane);
+    pane.addEventListener('click', () => setTimeout(onPane, 0));
     pane.replaceChildren(
       h('h2', null, 'Mon profil'),
       h('div', { class: 'profile-edit' },
