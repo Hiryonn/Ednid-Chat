@@ -30,6 +30,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "ednid-link.js",
       "renderer/**",
       "assets/**",
       "!node_modules/**/*"

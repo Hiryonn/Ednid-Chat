@@ -718,7 +718,7 @@ function openServerProfile(sid) {
   });
 }
 
-/* ------------------------------ Messages épinglés & recherche --------- */
+/* ------------------------------ Messages épinglés --------------------- */
 async function openPinned(anchor) {
   const key = currentKey();
   if (!key) return;
@@ -744,21 +744,7 @@ async function openPinned(anchor) {
   pop.style.left = Math.max(8, r.right - pop.offsetWidth) + 'px';
 }
 
-async function runSearch(query) {
-  const key = currentKey();
-  if (!key || !query.trim()) { S.search = null; renderMembers(); return; }
-  const [kind, id] = key.split(':');
-  let q = sb.from('messages').select('*').ilike('content', `%${query.trim().replace(/[\\%_]/g, '\\$&')}%`).order('created_at', { ascending: false }).limit(50);
-  q = kind === 'c' ? (S.v13 ? q.eq('channel_id', id).is('post_id', null) : q.eq('channel_id', id)) : kind === 'p' ? q.eq('post_id', id) : q.eq('thread_id', id);
-  S.search = { key, query, results: null };
-  renderMembers();
-  const { data, error } = await q;
-  if (error) return toast(friendlyError(error), 'error');
-  await ensureProfiles((data || []).map(m => m.author_id));
-  if (!S.search || S.search.key !== key) return;
-  S.search.results = data || [];
-  renderMembers();
-}
+// Recherche avancée : renderer/search.js
 
 /* Va au message : s'il n'est pas chargé, charge l'historique jusqu'à lui */
 async function jumpOrLoad(m) {

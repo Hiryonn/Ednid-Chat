@@ -1967,3 +1967,227 @@ begin
     end if;
   end loop;
 end $$;
+
+-- ======================================================================
+--  Version 1.9 : recherche avancée, messages programmés, rappels
+-- ======================================================================
+
+-- ----------------------------------------------------------------------
+--  Recherche avancée : from:, in:, has:, before:, after:, during:
+--  Les règles de lecture des messages s'appliquent (security invoker) :
+--  on ne trouve que ce qu'on a le droit de lire.
+-- ----------------------------------------------------------------------
+do $$
+begin
+  create extension if not exists pg_trgm;
+  create index if not exists messages_content_trgm on public.messages using gin (content gin_trgm_ops);
+exception when others then
+  raise notice 'Index de recherche non créé (%), la recherche marche quand même.', sqlerrm;
+end $$;
+
+drop function if exists public.search_messages(uuid[], uuid, text[], uuid[], text[], timestamptz, timestamptz, int);
+create or replace function public.search_messages(
+  p_channels uuid[]      default null,  -- salons où chercher (serveur)
+  p_thread   uuid        default null,  -- ou un message privé
+  p_words    text[]      default '{}',  -- chaque mot (ou « expression ») doit apparaître
+  p_authors  uuid[]      default null,  -- from:
+  p_has      text[]      default '{}',  -- has: image, video, link, file, pin
+  p_before   timestamptz default null,
+  p_after    timestamptz default null,
+  p_limit    int         default 100
+) returns setof public.messages
+language sql stable security invoker set search_path = public as $$
+  select m.* from messages m
+  where (p_thread is not null or p_channels is not null)
+    and (p_thread is null or m.thread_id = p_thread)
+    and (p_channels is null or m.channel_id = any (p_channels))
+    and not exists (
+      select 1 from unnest(coalesce(p_words, '{}')) w
+      where w <> '' and m.content not ilike '%' || replace(replace(replace(w, '\', '\\'), '%', '\%'), '_', '\_') || '%')
+    and (p_authors is null or m.author_id = any (p_authors))
+    and (p_before is null or m.created_at < p_before)
+    and (p_after is null or m.created_at >= p_after)
+    and (not ('image' = any (coalesce(p_has, '{}'))) or m.content ~* 'https?://\S+\.(png|jpe?g|gif|webp|avif)' or exists (
+      select 1 from jsonb_array_elements(case when jsonb_typeof(m.attachments) = 'array' then m.attachments else '[]'::jsonb end) a
+      where a->>'type' like 'image/%'))
+    and (not ('video' = any (coalesce(p_has, '{}'))) or m.content ~* '(youtube\.com/watch|youtu\.be/|\.(mp4|webm)(\?|$|\s))' or exists (
+      select 1 from jsonb_array_elements(case when jsonb_typeof(m.attachments) = 'array' then m.attachments else '[]'::jsonb end) a
+      where a->>'type' like 'video/%'))
+    and (not ('link' = any (coalesce(p_has, '{}'))) or m.content ~* 'https?://')
+    and (not ('file' = any (coalesce(p_has, '{}'))) or (jsonb_typeof(m.attachments) = 'array' and jsonb_array_length(m.attachments) > 0))
+    and (not ('pin' = any (coalesce(p_has, '{}'))) or m.pinned)
+  order by m.created_at desc
+  limit least(greatest(coalesce(p_limit, 100), 1), 200)
+$$;
+grant execute on function public.search_messages(uuid[], uuid, text[], uuid[], text[], timestamptz, timestamptz, int) to authenticated;
+
+-- ----------------------------------------------------------------------
+--  Messages programmés (« Envoyer demain à 9 h »)
+--  Envoyés par pg_cron chaque minute, même si Midcord est fermé.
+--  Sans pg_cron, Midcord les envoie lui-même dès qu'il est ouvert.
+--  Au moment de l'envoi, toutes les règles s'appliquent comme pour un
+--  message écrit à la main (droit d'écrire, exclusion, AutoMod…).
+-- ----------------------------------------------------------------------
+create table if not exists public.scheduled_messages (
+  id          uuid primary key default gen_random_uuid(),
+  author_id   uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  channel_id  uuid references public.channels (id) on delete cascade,
+  thread_id   uuid references public.dm_threads (id) on delete cascade,
+  post_id     uuid references public.posts (id) on delete cascade,
+  content     text not null default '' check (char_length(content) <= 4000),
+  attachments jsonb not null default '[]'::jsonb,
+  reply_to    uuid references public.messages (id) on delete set null,
+  send_at     timestamptz not null,
+  status      text not null default 'pending' check (status in ('pending', 'sent', 'failed')),
+  error       text,
+  message_id  uuid,
+  created_at  timestamptz not null default now(),
+  check ((channel_id is null) <> (thread_id is null))
+);
+create index if not exists scheduled_due on public.scheduled_messages (send_at) where status = 'pending';
+create index if not exists scheduled_author on public.scheduled_messages (author_id, send_at);
+
+-- Envoie un message programmé (ou « Envoyer maintenant »), avec les droits de son auteur
+create or replace function public.deliver_scheduled(sid uuid) returns text
+language plpgsql security invoker set search_path = public as $$
+declare
+  r scheduled_messages;
+  mid uuid;
+begin
+  select * into r from scheduled_messages where id = sid and status = 'pending' for update skip locked;
+  if not found then return 'skip'; end if;
+  begin
+    insert into messages (author_id, channel_id, thread_id, post_id, content, attachments, reply_to)
+    values (r.author_id, r.channel_id, r.thread_id, r.post_id, r.content, r.attachments, r.reply_to)
+    returning id into mid;
+  exception when others then
+    update scheduled_messages
+       set status = 'failed',
+           error = case when sqlstate = '42501' then 'Tu n''avais plus le droit d''écrire ici au moment de l''envoi.' else left(sqlerrm, 300) end
+     where id = sid;
+    return 'failed';
+  end;
+  if mid is null then
+    update scheduled_messages set status = 'failed', error = 'Bloqué par l''AutoMod du serveur.' where id = sid;
+    return 'failed';
+  end if;
+  update scheduled_messages set status = 'sent', message_id = mid, error = null where id = sid;
+  return 'sent';
+end $$;
+
+-- Appelée par Midcord quand il est ouvert (seulement ses propres messages)
+create or replace function public.send_my_scheduled() returns int
+language plpgsql security invoker set search_path = public as $$
+declare
+  r record;
+  n int := 0;
+begin
+  if auth.uid() is null then return 0; end if;
+  for r in select id from scheduled_messages
+            where author_id = auth.uid() and status = 'pending' and send_at <= now()
+            order by send_at limit 20 loop
+    if deliver_scheduled(r.id) = 'sent' then n := n + 1; end if;
+  end loop;
+  return n;
+end $$;
+
+-- Appelée par pg_cron : chaque message part avec l'identité de son auteur
+create or replace function public.send_all_scheduled() returns int
+language plpgsql security invoker set search_path = public as $$
+declare
+  r record;
+  n int := 0;
+  res text;
+begin
+  for r in select id, author_id from scheduled_messages
+            where status = 'pending' and send_at <= now()
+            order by send_at limit 200 loop
+    perform set_config('request.jwt.claims', json_build_object('sub', r.author_id, 'role', 'authenticated')::text, true);
+    perform set_config('request.jwt.claim.sub', r.author_id::text, true);
+    set local role authenticated;
+    begin
+      res := deliver_scheduled(r.id);
+    exception when others then
+      res := 'failed';
+    end;
+    reset role;
+    if res = 'sent' then n := n + 1; end if;
+  end loop;
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('request.jwt.claim.sub', '', true);
+  return n;
+end $$;
+
+do $$
+begin
+  begin
+    create extension if not exists pg_cron;
+  exception when others then
+    raise notice 'pg_cron indisponible : les messages programmés partiront quand Midcord est ouvert.';
+  end;
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    begin
+      perform cron.unschedule(jobid) from cron.job where jobname = 'midcord-messages-programmes';
+      perform cron.schedule('midcord-messages-programmes', '* * * * *', 'select public.send_all_scheduled()');
+    exception when others then
+      raise notice 'Tâche pg_cron non créée (%) : les messages programmés partiront quand Midcord est ouvert.', sqlerrm;
+    end;
+  end if;
+end $$;
+
+-- ----------------------------------------------------------------------
+--  Rappels (« Rappelle-moi ce message dans 1 heure ») : visibles par soi seul
+-- ----------------------------------------------------------------------
+create table if not exists public.message_reminders (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  message_id uuid not null references public.messages (id) on delete cascade,
+  remind_at  timestamptz not null,
+  done       boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index if not exists reminders_user on public.message_reminders (user_id, done, remind_at);
+
+-- ----------------------------------------------------------------------
+--  Règles de sécurité version 1.9
+-- ----------------------------------------------------------------------
+alter table public.scheduled_messages enable row level security;
+alter table public.message_reminders  enable row level security;
+
+drop policy if exists scheduled_select on public.scheduled_messages;
+create policy scheduled_select on public.scheduled_messages for select to authenticated using (author_id = auth.uid());
+drop policy if exists scheduled_insert on public.scheduled_messages;
+create policy scheduled_insert on public.scheduled_messages for insert to authenticated with check (
+  author_id = auth.uid() and status = 'pending'
+  and send_at > now() - interval '1 minute' and send_at < now() + interval '1 year'
+  and (
+    (channel_id is not null and public.can_access_channel(channel_id)) or
+    (thread_id  is not null and post_id is null and public.is_dm_member(thread_id))
+  )
+  and (select count(*) from public.scheduled_messages s where s.author_id = auth.uid() and s.status = 'pending') < 100
+);
+drop policy if exists scheduled_update on public.scheduled_messages;
+create policy scheduled_update on public.scheduled_messages for update to authenticated
+  using (author_id = auth.uid()) with check (author_id = auth.uid());
+drop policy if exists scheduled_delete on public.scheduled_messages;
+create policy scheduled_delete on public.scheduled_messages for delete to authenticated using (author_id = auth.uid());
+
+drop policy if exists reminders_select on public.message_reminders;
+create policy reminders_select on public.message_reminders for select to authenticated using (user_id = auth.uid());
+drop policy if exists reminders_insert on public.message_reminders;
+create policy reminders_insert on public.message_reminders for insert to authenticated with check (
+  user_id = auth.uid() and remind_at < now() + interval '1 year'
+  and exists (select 1 from public.messages m where m.id = message_id)
+  and (select count(*) from public.message_reminders x where x.user_id = auth.uid() and not x.done) < 200
+);
+drop policy if exists reminders_update on public.message_reminders;
+create policy reminders_update on public.message_reminders for update to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+drop policy if exists reminders_delete on public.message_reminders;
+create policy reminders_delete on public.message_reminders for delete to authenticated using (user_id = auth.uid());
+
+grant select, insert, update, delete on public.scheduled_messages to authenticated;
+grant select, insert, update, delete on public.message_reminders to authenticated;
+grant execute on function public.deliver_scheduled(uuid) to authenticated;
+grant execute on function public.send_my_scheduled() to authenticated;
+revoke execute on function public.send_all_scheduled() from public, anon, authenticated;
