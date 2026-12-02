@@ -96,7 +96,7 @@ function drawAppearancePane(pane) {
   pane.replaceChildren(
     h('h2', null, 'Apparence'),
     h('label', null, 'Police de l’appli'),
-    h('p', { class: 'muted small' }, 'Seulement pour toi : les autres gardent leur propre police. Pour changer la police de ton pseudo pour tout le monde, va dans Mon profil → Personnalisation.'),
+    h('p', { class: 'muted small' }, 'Seulement pour toi : les autres gardent leur propre police. Pour changer la police de ton pseudo pour tout le monde, va dans Paramètres → Personnalisation.'),
     h('div', { class: 'font-grid' }, FONTS.map(([id, label, stack]) => card(id, label, stack)),
       custom ? card('custom', custom.name, `"${CUSTOM_FONT_FAMILY}", sans-serif`) : null),
     h('div', { class: 'row' },

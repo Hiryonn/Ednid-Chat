@@ -1,6 +1,6 @@
 'use strict';
 /* =====================================================================
- *  Midcord — façon Nitro, offert à tout le monde :
+ *  Midcord — personnalisation incluse pour tout le monde :
  *  émojis et stickers de serveur (utilisables partout), super réactions,
  *  profils personnalisés (thème, décoration d'avatar, style du nom)
  * ===================================================================== */

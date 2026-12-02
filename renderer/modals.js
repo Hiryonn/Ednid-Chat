@@ -514,10 +514,14 @@ function openSettings(startTab = 'profile') {
 
   const draw = () => {
     stopTests();
-    const item = (id, label) => h('button', { type: 'button', class: 'set-item' + (tab === id ? ' active' : ''), onclick: () => { tab = id; draw(); } }, label);
+    const item = (id, label) => h('button', { type: 'button', class: 'set-item' + (tab === id ? ' active' : ''), onclick: () => {
+      // Personnalisation pas enregistrée : on prévient avant de partir
+      if (tab === 'customize' && typeof CZ !== 'undefined' && CZ.dirty && !confirm('Tu as des modifications de personnalisation non enregistrées. Les abandonner ?')) return;
+      tab = id; draw();
+    } }, label);
     nav.replaceChildren(
       h('div', { class: 'set-cat' }, 'Paramètres'),
-      item('profile', 'Mon profil'), item('account', 'Mon compte'), item('servers', 'Profils de serveur'),
+      item('profile', 'Mon profil'), item('customize', 'Personnalisation'), item('account', 'Mon compte'), item('servers', 'Profils de serveur'),
       h('div', { class: 'set-cat sub' }, 'Appli'),
       item('voice', 'Voix et vidéo'), item('appearance', 'Apparence'), item('notif', 'Notifications'),
       h('div', { class: 'set-cat sub' }, 'Better Midcord'),
@@ -527,6 +531,7 @@ function openSettings(startTab = 'profile') {
       h('div', { class: 'set-version', id: 'set-version' }));
     window.ednid?.version().then(v => { const el = document.getElementById('set-version'); if (el) el.textContent = 'Midcord ' + v; });
     if (tab === 'profile') drawProfile();
+    if (tab === 'customize') drawCustomizePane(pane, () => { tab = 'profile'; draw(); });
     if (tab === 'account') drawAccount();
     if (tab === 'servers') drawServerProfiles();
     if (tab === 'voice') drawVoice();
@@ -550,11 +555,10 @@ function openSettings(startTab = 'profile') {
     const err = formError();
     const ok = h('div', { class: 'form-info' });
     const preview = h('div', { class: 'profile-preview' });
-    const nitro = nitroProfileEditor(S.me, () => drawPreview());
     const drawPreview = () => {
       count.textContent = `${bio.value.length}/190`;
       const fake = { ...S.me, display_name: dname.value || S.me.username, pronouns: pronouns.value, status_text: status.value, bio: bio.value, banner_color: color,
-        banner_url: banner.removed ? null : (banner.file ? URL.createObjectURL(banner.file) : S.me.banner_url), ...nitro.value() };
+        banner_url: banner.removed ? null : (banner.file ? URL.createObjectURL(banner.file) : S.me.banner_url) };
       const avatarUrl = pic.file ? URL.createObjectURL(pic.file) : S.me.avatar_url;
       const av = h('div', { class: 'avatar', style: { width: '80px', height: '80px', background: avatarUrl ? '' : colorFor(S.me.id) } },
         avatarUrl ? h('img', { src: avatarUrl }) : h('span', { style: { fontSize: '32px' } }, initials(fake.display_name)));
@@ -586,7 +590,11 @@ function openSettings(startTab = 'profile') {
           h('label', null, 'Pronoms'), pronouns,
           h('label', null, 'Statut personnalisé'), status,
           h('div', { class: 'row' }, h('label', { class: 'grow' }, 'À propos de moi'), count), bio,
-          nitro.el,
+          // Cadres, nameplates, style du nom : page à part (renderer/customize.js)
+          h('button', { type: 'button', class: 'cz-link', onclick: () => { tab = 'customize'; draw(); } },
+            h('span', { class: 'cz-link-ico' }, icon('sparkles', 20)),
+            h('span', { class: 'grow' }, h('strong', null, 'Personnalisation'), h('small', null, 'Cadre d’avatar, nameplate, couleur et police du nom, thème de profil')),
+            icon('chevron', 16)),
           err, ok,
           h('div', null, h('button', { class: 'btn', type: 'button', onclick: async () => {
             err.textContent = ''; ok.textContent = '';
@@ -597,7 +605,6 @@ function openSettings(startTab = 'profile') {
                 status_text: status.value.trim(),
                 bio: bio.value.trim(),
                 banner_color: color,
-                ...(S.v13 ? nitro.value() : {}),
               };
               if (pic.file) patch.avatar_url = (await uploadFile(pic.file)).url;
               if (banner.file) patch.banner_url = (await uploadFile(banner.file)).url;
