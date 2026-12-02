@@ -6,6 +6,7 @@ const dns = require('dns').promises;
 const net = require('net');
 const { spawn, execFile } = require('child_process');
 const os = require('os');
+const ednidLink = require('./ednid-link');
 
 let win = null;
 let tray = null;
@@ -157,6 +158,12 @@ app.whenReady().then(() => {
   ipcMain.on('show', showWindow);
   ipcMain.on('quit', () => { quitting = true; app.quit(); });
   ipcMain.handle('version', () => app.getVersion());
+  // Thème clair / sombre et couleur d'accent choisis dans le launcher Ednid Factory
+  // (rien si le launcher n'est pas ouvert : Midcord garde son apparence)
+  ipcMain.handle('ednid:prefs', () => ednidLink.getPreferences().catch(() => null));
+  ednidLink.onPreferences(p => {
+    if (win && !win.isDestroyed()) win.webContents.send('ednid:prefs', p);
+  });
   // Liens vers le launcher Ednid Factory, et seulement ceux-là
   ipcMain.handle('open-launcher', async (_e, url) => {
     if (!/^ednid-factory:\/\/(join|profile|app)\/[A-Za-z0-9_-]{1,100}(\/[a-z0-9-]{1,64})?$/.test(String(url || ''))) return false;

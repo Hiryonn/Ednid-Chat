@@ -313,13 +313,16 @@ function renderDm(main) {
 
 /* Boutons « messages épinglés » et recherche, en haut à droite */
 function headerTools() {
-  const input = h('input', { class: 'search-input', placeholder: 'Rechercher', value: S.search && S.search.key === currentKey() ? S.search.query : '' });
-  const go_ = debounce(() => runSearch(input.value), 350);
+  const input = h('input', { class: 'search-input', placeholder: 'Rechercher', spellcheck: false,
+    value: searchActive() ? S.search.query : '' });
+  const go_ = debounce(() => runSearch(input.value), 450);
   input.addEventListener('input', go_);
-  input.addEventListener('keydown', e => { if (e.key === 'Escape') { input.value = ''; S.search = null; renderMembers(); } });
+  input.addEventListener('keydown', e => { if (e.key === 'Escape') { input.value = ''; closeSearch(); input.blur(); } });
+  const suggest = attachSearchSuggest(input);
   return [
+    typeof scheduledButton === 'function' ? scheduledButton() : null,
     tip(h('button', { class: 'icon-btn', onclick: e => openPinned(e.currentTarget) }, icon('pin', 20)), 'Messages épinglés'),
-    h('div', { class: 'search-box' }, input, icon('search', 14)),
+    h('div', { class: 'search-box' }, input, icon('search', 14), suggest),
   ];
 }
 
@@ -720,6 +723,7 @@ function messageEl(m, compact, names) {
       tip(h('button', { onclick: () => startReply(m) }, icon('reply', 16)), 'Répondre'),
       canThread ? tip(h('button', { onclick: () => openCreateThread(ch, m) }, icon('forum', 16)), 'Créer un fil') : null,
       canPin ? tip(h('button', { onclick: () => setPinned(m, !m.pinned) }, icon('pin', 16)), m.pinned ? 'Désépingler' : 'Épingler') : null,
+      S.v19 ? tip(h('button', { onclick: e => openReminderMenu(e.currentTarget, m) }, icon('clock', 16)), 'Me le rappeler') : null,
       S.v18 && ch && ch.kind !== 'forum' && can(sid, P.MANAGE_ROLES) ? tip(h('button', { onclick: () => openReactionRoles(m, sid) }, icon('shield', 16)), 'Rôles par réaction') : null,
       mine && !xp && !m.bot && !m.poll ? tip(h('button', { onclick: () => startEdit(m, el) }, icon('edit', 16)), 'Modifier') : null,
       mine || modo ? tip(h('button', { class: 'danger', onclick: e => e.shiftKey ? deleteMessage(m) : confirmDelete(m) }, icon('trash', 16)), 'Supprimer (Maj+clic : sans confirmation)') : null));
@@ -844,6 +848,7 @@ function buildComposer(key, placeholder) {
   };
 
   ta.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.ctrlKey && e.shiftKey && !e.isComposing && typeof openScheduleFromComposer === 'function') { e.preventDefault(); openScheduleFromComposer(key); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); return; }
     if (e.key === 'Escape') { S.replyTo = null; S.pendingFiles = []; renderComposerExtras(); }
     if (e.key === 'ArrowUp' && !ta.value) {
@@ -943,6 +948,9 @@ function renderComposerExtras() {
       h('span', null, 'Réponse à ', h('strong', null, displayName(S.replyTo.author_id))),
       h('button', { class: 'icon-btn small', onclick: () => { S.replyTo = null; renderComposerExtras(); } }, icon('x', 14))));
   }
+  const key = document.querySelector('.composer')?.dataset.key;
+  const sched = typeof scheduledBar === 'function' ? scheduledBar(key) : null; // messages programmés (renderer/scheduled.js)
+  if (sched) parts.push(sched);
   el.replaceChildren(...parts);
 }
 
@@ -1054,13 +1062,13 @@ function renderMembers() {
   if (!el) return;
   const v = S.view;
   const c = v.kind === 'server' ? channelById(v.channelId) : null;
-  const searching = S.search && S.search.key === currentKey();
+  const searching = searchActive();
   const show = (v.kind === 'server' && (S.showMembers || searching) && (!c || c.kind !== 'voice')) || (v.kind === 'dm' && searching);
   el.classList.toggle('hidden', !show);
   if (!show) { el.replaceChildren(); return; }
   if (v.kind === 'dm') return renderSearchResults(el, null);
   const sid = v.serverId;
-  if (S.search && S.search.key === currentKey()) return renderSearchResults(el, sid);
+  if (searching) return renderSearchResults(el, sid);
   const s = serverById(sid);
   const ids = S.members.get(sid) || [];
   const sortFn = (a, b) => displayName(a, sid).localeCompare(displayName(b, sid));
@@ -1092,18 +1100,7 @@ function renderMembers() {
   el.replaceChildren(...parts);
 }
 
-function renderSearchResults(el, sid) {
-  const sr = S.search;
-  const names = mentionNames();
-  el.replaceChildren(
-    h('div', { class: 'search-head' }, h('span', { class: 'list-title' }, sr.results ? `${sr.results.length} résultat${sr.results.length > 1 ? 's' : ''}` : 'Recherche…'),
-      tip(h('button', { class: 'icon-btn small', onclick: () => { S.search = null; const i = document.querySelector('.search-input'); if (i) i.value = ''; renderMembers(); } }, icon('x', 14)), 'Fermer la recherche')),
-    !sr.results ? h('div', { class: 'loading' }, h('div', { class: 'spinner' }))
-      : sr.results.length ? sr.results.map(m => h('div', { class: 'search-hit', onclick: () => jumpOrLoad(m) },
-        h('div', { class: 'row' }, avatarEl(m.author_id, 20, { sid }), h('strong', { style: { color: roleColor(sid, m.author_id) || '' } }, displayName(m.author_id, sid)), h('span', { class: 'muted small' }, fmtDate(m.created_at))),
-        h('div', { class: 'hit-text', html: renderMarkdown(m.content, names) })))
-        : h('p', { class: 'muted small', style: { padding: '8px' } }, `Aucun message ne contient « ${sr.query} ».`));
-}
+// renderSearchResults : renderer/search.js
 
 /* ------------------------------ Appel entrant ------------------------- */
 function showCallToast(t, room) {

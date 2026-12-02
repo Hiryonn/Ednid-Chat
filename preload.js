@@ -9,6 +9,9 @@ contextBridge.exposeInMainWorld('ednid', {
   show: () => ipcRenderer.send('show'),
   quit: () => ipcRenderer.send('quit'),
   version: () => ipcRenderer.invoke('version'),
+  // Thème et couleur d'accent du launcher Ednid Factory
+  prefs: () => ipcRenderer.invoke('ednid:prefs'),
+  onPrefs: cb => ipcRenderer.on('ednid:prefs', (_e, p) => cb(p)),
   // Ouvre le launcher Ednid Factory (Rejoindre, profil) : ednid-factory://…
   openLauncher: url => ipcRenderer.invoke('open-launcher', url),
   // Aperçus de liens (titre, image…) lus par l'appli de bureau

@@ -11,6 +11,7 @@ function openPlusMenu(anchor, key, fileInput) {
   openPopover(anchor, h('div', { class: 'menu' },
     !currentServerId() || can(currentServerId(), P.ATTACH) ? item('Envoyer un fichier', 'clip', () => fileInput.click(), 'Ou glisse-dépose, ou colle une capture') : null,
     item('Créer un sondage', 'check', () => openPollCreator(key)),
+    S.v19 ? item('Programmer l’envoi', 'clock', () => openScheduleFromComposer(key), 'Envoyer plus tard (Ctrl+Maj+Entrée)') : null,
     S.v15 && key.startsWith('c:') && channelById(key.slice(2))?.kind === 'text' ? item('Créer un fil', 'forum', () => openCreateThread(channelById(key.slice(2)), null)) : null), { side: 'top' });
 }
 
