@@ -158,6 +158,10 @@ git push --tags
 
 Double-clique sur `publier-logiciel.bat` : il demande le type de version et ce qui change, envoie le tag sur GitHub, attend que le zip soit dans la Release, puis met à jour le catalogue du launcher (version, lien, empreinte SHA-256). Le dossier `ednid-factory` doit être à côté de celui-ci. Tous ceux qui ont Midcord verront ensuite le bouton *Mettre à jour*.
 
+Pour des nouveautés avec mise en forme et captures, écris-les avant dans `notes-de-version.md` (modèle dans `ednid-factory`) : elles s'affichent dans le bandeau « Mise à jour installée » au premier lancement de la nouvelle version. Grâce à `.github/workflows/release.yml`, chaque Release publie aussi un petit paquet avec seulement les fichiers modifiés (en général `app.asar`), que le launcher télécharge à la place des 113 Mo du zip complet. Le premier paquet apparaît à la deuxième version publiée avec ce fichier.
+
+Midcord affiche en carte les liens « Ednid Wrapped » (récap de l'année partagé depuis l'onglet Saison du launcher).
+
 ## Lancer pendant le développement
 
 ```bash

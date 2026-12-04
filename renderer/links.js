@@ -63,6 +63,8 @@ function linkPreviewsEl(m) {
   if (!urls.length) return null;
   const nodes = [];
   for (const url of urls) {
+    const wm = WRAPPED_RE.exec(url);
+    if (wm) { nodes.push(wrappedEmbed(url, wm[1], Number(wm[2]))); continue; }
     const yt = youtubeId(url);
     if (yt) {
       const data = fetchPreview(url);
@@ -81,6 +83,64 @@ function linkPreviewsEl(m) {
     }
   }
   return nodes.length ? h('div', { class: 'embeds' }, nodes) : null;
+}
+
+/* ---------------------------------------------------------------------
+ *  Ednid Wrapped : récap de l'année partagé depuis le launcher Ednid Factory
+ *  (lien https://hiryonn.github.io/ednid-factory/wrapped.html#<compte>/<année>,
+ *  données dans la table launcher_wrapped, cf. ednid-factory/supabase/launcher.sql)
+ * --------------------------------------------------------------------- */
+const WRAPPED_RE = /^https:\/\/hiryonn\.github\.io\/ednid-factory\/wrapped\.html#([0-9a-f-]{36})\/(\d{4})$/i;
+S.wrappedCache = new Map(); // 'uid/année' -> données | null | 'pending'
+
+function fetchWrapped(uid, year) {
+  const key = `${uid}/${year}`;
+  if (S.wrappedCache.has(key)) return S.wrappedCache.get(key);
+  S.wrappedCache.set(key, 'pending');
+  sb.from('launcher_wrapped').select('data').eq('user_id', uid).eq('year', year).maybeSingle()
+    .then(({ data, error }) => {
+      S.wrappedCache.set(key, !error && data && data.data ? data.data : null);
+      refreshSoon();
+    }, () => S.wrappedCache.set(key, null));
+  return 'pending';
+}
+
+function wrappedHours(sec) {
+  const h = (Number(sec) || 0) / 3600;
+  if (h >= 10) return `${Math.round(h)} h`;
+  if (h >= 1) return `${(Math.round(h * 10) / 10).toString().replace('.', ',')} h`;
+  return `${Math.max(1, Math.round((Number(sec) || 0) / 60))} min`;
+}
+
+function wrappedEmbed(url, uid, year) {
+  const w = fetchWrapped(uid, year);
+  const head = h('div', { class: 'wr-head' }, h('span', { class: 'wr-kicker' }, 'Ednid Wrapped'), h('span', { class: 'wr-year' }, String(year)));
+  if (w === 'pending') return h('div', { class: 'wr-embed loading' }, head, h('div', { class: 'wr-sub' }, 'Chargement du récap…'));
+  if (!w) return h('div', { class: 'wr-embed' }, head, h('div', { class: 'wr-sub' }, "Ce récap n'est plus disponible."));
+  const n = (v, one, many) => `${v} ${v > 1 ? many : one}`;
+  const apps = Array.isArray(w.apps) ? w.apps.slice(0, 5) : [];
+  const max = Math.max(1, ...apps.map(a => Number(a.seconds) || 0));
+  const tracks = Array.isArray(w.tracks) ? w.tracks.slice(0, 5) : [];
+  const tiles = [
+    w.musicSeconds ? ['🎧', wrappedHours(w.musicSeconds), 'de musique'] : null,
+    w.animeCompleted ? ['📺', n(w.animeCompleted, 'animé terminé', 'animés terminés'), w.episodes ? n(w.episodes, 'épisode', 'épisodes') : ''] : w.episodes ? ['🍿', n(w.episodes, 'épisode', 'épisodes'), 'regardés'] : null,
+    w.exports ? ['🖌', n(w.exports, 'image exportée', 'images exportées'), 'dans PhotoDraw'] : null,
+    w.messages != null ? ['💬', n(w.messages, 'message', 'messages'), 'dans Midcord'] : null,
+    w.activeDays ? ['📅', n(w.activeDays, 'jour actif', 'jours actifs'), w.bestStreak > 1 ? `série de ${w.bestStreak} j` : ''] : null,
+    w.challenges ? ['🏅', n(w.challenges, 'défi réussi', 'défis réussis'), ''] : null,
+  ].filter(Boolean);
+  return h('div', { class: 'wr-embed' },
+    head,
+    h('div', { class: 'wr-sub' }, w.name ? `L'année de ${String(w.name).slice(0, 60)}` : ''),
+    h('div', { class: 'wr-big' }, h('b', null, wrappedHours(w.totalSeconds)), ' dans les logiciels Ednid', w.bestMonth ? `, surtout en ${String(w.bestMonth).slice(0, 12)}` : ''),
+    apps.length ? h('div', { class: 'wr-sec' }, h('div', { class: 'wr-h' }, 'Logiciels de l\'année'),
+      apps.map((a, i) => h('div', { class: 'wr-bar' }, h('span', { class: 'wr-rank' }, String(i + 1)), h('span', { class: 'wr-label' }, String(a.name || '').slice(0, 40)),
+        h('span', { class: 'wr-track' }, h('i', { style: { width: Math.max(4, Math.round(((Number(a.seconds) || 0) / max) * 100)) + '%' } })),
+        h('span', { class: 'wr-val' }, wrappedHours(a.seconds))))) : null,
+    tracks.length ? h('div', { class: 'wr-sec' }, h('div', { class: 'wr-h' }, 'Morceaux les plus écoutés'),
+      h('ol', { class: 'wr-list' }, tracks.map(t => h('li', null, String(t.title || '').slice(0, 120))))) : null,
+    tiles.length ? h('div', { class: 'wr-tiles' }, tiles.map(([i, a, b]) => h('div', { class: 'wr-tile' }, h('span', null, i), h('b', null, a), b ? h('small', null, b) : null))) : null,
+    h('div', { class: 'wr-foot' }, h('a', { href: `ednid-factory://profile/${uid}`, onclick: ev => { ev.preventDefault(); openLauncherLink('profile', uid); } }, 'Voir son profil Ednid Factory')));
 }
 
 function youtubeEmbed(url, id, data) {

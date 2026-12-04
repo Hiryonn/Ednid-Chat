@@ -266,6 +266,14 @@ async function startApp(session) {
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
 
   go({ kind: 'home', tab: 'online' });
+
+  // Premier lancement d'une nouvelle version : bandeau « Mise à jour installée » et ses notes
+  // (lues dans le catalogue d'Ednid Factory, renderer/whatsnew.js)
+  if (window.EdnidWhatsNew && window.ednid && window.ednid.version) {
+    window.ednid.version()
+      .then(version => EdnidWhatsNew.show({ appId: 'ednid-chat', appName: 'Midcord', version }))
+      .catch(() => {});
+  }
 }
 
 function globalKeys(e) {
