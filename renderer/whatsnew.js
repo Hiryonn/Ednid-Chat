@@ -1,5 +1,4 @@
 // Ednid Factory — notes de version riches et bandeau « Mise à jour installée ».
-// Copie de ednid-factory/sdk/ednid-whatsnew.js (à recopier quand il change).
 //
 // Script de page (sans dépendance), utilisé par le launcher et par les logiciels :
 // copie-le dans le dossier de la page du logiciel, charge-le avec <script>, puis :
@@ -16,6 +15,8 @@
 //   - élément de liste  1. liste numérotée
 //   ![légende](https://…/capture.png)   (image seule sur sa ligne : affichée en grand)
 // Captures en plus : champ « media » de la version : ["https://…", { "src": "https://…", "caption": "…" }]
+// Source unique : ednid-factory/sdk. Ne modifie pas les copies dans les logiciels :
+// corrige ici puis lance « npm run sdk » dans ednid-factory (voir sdk/README.md).
 (function (root) {
   'use strict';
 
