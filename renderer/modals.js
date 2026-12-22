@@ -484,7 +484,7 @@ function showScreenPicker(list) {
   draw();
   const close = openModal({
     title: "Partager ton écran", cls: 'wide',
-    body: h('div', { class: 'stack' }, tabs, grid, hint, h('label', null, 'Qualité'), qualRow, audioBox),
+    body: h('div', { class: 'stack' }, tabs, grid, hint, h('label', null, 'Qualité'), qualRow, window.ednid?.isMac ? null : audioBox),
     onClose: () => { if (!answered) window.ednid?.screenPicked(null); },
     actions: [{ label: 'Annuler', kind: 'ghost', onClick: () => { finish(false); } }, { label: 'Partager', submit: true, onClick: () => { finish(true); } }],
   });

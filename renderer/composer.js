@@ -43,7 +43,7 @@ function attachFormatting(ta, box) {
   const update = () => bar.classList.toggle('hidden', ta.selectionStart === ta.selectionEnd || document.activeElement !== ta);
   for (const ev of ['select', 'keyup', 'mouseup', 'blur', 'focus']) ta.addEventListener(ev, () => setTimeout(update, 0));
   ta.addEventListener('keydown', e => {
-    if (!e.ctrlKey || e.altKey) return;
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     const k = e.key.toLowerCase();
     const map = e.shiftKey ? { x: 'strike', s: 'spoiler' } : { b: 'bold', i: 'italic', u: 'underline', e: 'code' };
     const f = FORMATS.find(x => x[0] === map[k]);

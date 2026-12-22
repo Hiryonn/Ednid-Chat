@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, session, desktopCapturer, ipcMain, shell, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, session, desktopCapturer, ipcMain, shell, Tray, Menu, nativeImage, systemPreferences } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const dns = require('dns').promises;
@@ -28,7 +28,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', () => showWindow());
 }
 
-app.setAppUserModelId('com.ednidfactory.chat');
+if (process.platform === 'win32') app.setAppUserModelId('com.ednidfactory.chat');
 
 function iconPath() {
   return path.join(__dirname, 'assets', 'icon.png');
@@ -58,7 +58,7 @@ function createWindow() {
       backgroundThrottling: false,
     },
   });
-  win.removeMenu();
+  if (process.platform !== 'darwin') win.removeMenu();
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
   // Les liens s'ouvrent dans le navigateur, jamais dans l'appli
@@ -113,7 +113,15 @@ function createTray() {
 app.whenReady().then(() => {
   const ses = session.defaultSession;
   const allowed = new Set(['media', 'notifications', 'display-capture', 'clipboard-sanitized-write', 'fullscreen', 'speaker-selection']);
-  ses.setPermissionRequestHandler((_wc, permission, callback) => callback(allowed.has(permission)));
+  ses.setPermissionRequestHandler(async (_wc, permission, callback, details) => {
+    // Mac : le système demande lui-même l'accès au micro et à la caméra, une seule fois
+    if (process.platform === 'darwin' && permission === 'media') {
+      for (const [type, access] of [['audio', 'microphone'], ['video', 'camera']]) {
+        if ((details.mediaTypes || []).includes(type) && !(await systemPreferences.askForMediaAccess(access).catch(() => false))) return callback(false);
+      }
+    }
+    callback(allowed.has(permission));
+  });
   ses.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
 
   // Partage d'écran : l'appli affiche son propre sélecteur d'écran / de fenêtre
@@ -172,6 +180,15 @@ app.whenReady().then(() => {
   setupLinkPreviews();
   setupPushToTalk();
   setupGameMode();
+  // Mac : la barre de menus porte ⌘C, ⌘V et ⌘Q ; cliquer sur l'icône du Dock rouvre la fenêtre
+  if (process.platform === 'darwin') {
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { label: app.name, submenu: [{ role: 'hide', label: 'Masquer' }, { role: 'hideOthers', label: 'Masquer les autres' }, { role: 'unhide', label: 'Tout afficher' }, { type: 'separator' }, { role: 'quit', label: 'Quitter' }] },
+      { label: 'Édition', submenu: [{ role: 'cut', label: 'Couper' }, { role: 'copy', label: 'Copier' }, { role: 'paste', label: 'Coller' }, { role: 'selectAll', label: 'Tout sélectionner' }] },
+      { label: 'Fenêtre', submenu: [{ role: 'minimize', label: 'Réduire' }, { role: 'close', label: 'Fermer' }] },
+    ]));
+    app.on('activate', showWindow);
+  }
   createWindow();
   createTray();
 });
@@ -392,7 +409,8 @@ let priorityOn = false;
 let priorityTimer = null;
 
 function applyPriority() {
-  if (typeof os.setPriority !== 'function') return;
+  // Mac : une priorité baissée ne peut plus être remontée sans droits administrateur
+  if (typeof os.setPriority !== 'function' || process.platform === 'darwin') return;
   const level = priorityOn ? os.constants.priority.PRIORITY_BELOW_NORMAL : os.constants.priority.PRIORITY_NORMAL;
   for (const m of app.getAppMetrics()) {
     // Le service audio garde sa priorité : sinon la voix pourrait grésiller quand le jeu prend tout

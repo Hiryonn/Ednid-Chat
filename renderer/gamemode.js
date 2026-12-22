@@ -88,7 +88,9 @@ function gameModeSettingsBlock(redraw) {
   });
   return h('div', { class: 'denoise-box' },
     h('div', { class: 'row' }, chip('off', 'Désactivé'), chip('auto', 'Quand je joue'), chip('on', 'Toujours')),
-    h('p', { class: 'muted small' }, mode === 'auto'
+    h('p', { class: 'muted small' }, mode === 'auto' && window.ednid?.isMac
+      ? 'Midcord ne repère pas encore les jeux sur Mac : choisis « Toujours » pendant que tu joues.'
+      : mode === 'auto'
       ? (GM.game ? `🎮 ${GM.game} est lancé : le mode jeu est actif.` : 'Midcord repère les jeux connus (Valorant, LoL, CS2, Fortnite, Apex, Genshin, Minecraft…) et ceux que tu ajoutes ci-dessous.')
       : mode === 'on' ? 'Le mode jeu reste actif tout le temps.' : 'Midcord fonctionne normalement.'),
     h('p', { class: 'muted small' }, 'Actif : priorité basse pour Midcord, voix envoyée plus légère, animations coupées, et quand Midcord est caché derrière le jeu, caméras et streams en pause.'),
