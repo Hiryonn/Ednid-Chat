@@ -1,0 +1,146 @@
+/* Midcord sur téléphone : une page pour la liste (serveurs, salons, messages privés), une page pour la conversation. */
+.m-retour, .m-envoyer { display: none; }
+@media (max-width: 760px) {
+  body { -webkit-touch-callout: none; }
+  .shell { position: relative; grid-template-columns: 68px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .m-liste { user-select: none; }
+  #main { position: absolute; inset: 0; z-index: 10; transform: translateX(100%); visibility: hidden; transition: transform .18s ease-out, visibility 0s .18s; }
+  body.m-contenu #main { transform: none; visibility: visible; transition: transform .18s ease-out; }
+
+  /* Liste */
+  .rail-item { width: 68px; }
+  #side-body { padding: 10px 8px 20px; }
+  .chan { padding: 11px 8px; font-size: 16px; }
+  .chan .chan-gear, .cat-gear { display: none; }
+  .chan-title { padding: 10px 8px 6px; }
+  .chan-title .icon-btn { width: 34px; height: 34px; }
+  .side-item, .side-item.dm { padding: 10px 8px; font-size: 16px; }
+  .side-item.active, .chan.active:not(:has(.live-tag)) { background: none; }
+  .voice-user { padding: 8px; }
+  #user-panel { height: 62px; }
+  #user-panel .icon-btn { width: 42px; height: 42px; }
+  .vp-btn { height: 42px; }
+  #voice-panel .icon-btn { width: 40px; height: 40px; }
+  .link-btn { padding: 10px; }
+
+  /* Conversation */
+  .m-retour { display: flex; align-items: center; justify-content: center; position: absolute; z-index: 11; top: 5px; left: 4px; width: 42px; height: 42px; color: var(--text); transition: opacity .15s .1s; }
+  body:not(.m-contenu) .m-retour { opacity: 0; pointer-events: none; transition: none; }
+  .main-head { padding: 0 6px 0 48px; gap: 4px; }
+  .main-head > h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; margin-left: 4px; }
+  .main-head .icon-btn { width: 40px; height: 40px; flex-shrink: 0; }
+  .head-topic, .head-sub, .head-sep { display: none; }
+  .search-box { position: static; width: 40px; height: 40px; flex-shrink: 0; justify-content: center; }
+  .search-box .ico { right: auto; position: static; pointer-events: none; transform: scale(1.35); color: var(--text-2); }
+  .search-box .search-input { position: absolute; width: 40px; height: 40px; opacity: 0; font-size: 16px; }
+  .search-box .search-input:focus, .search-box .search-input:not(:placeholder-shown) { opacity: 1; z-index: 2; left: 48px; right: 8px; width: auto; padding: 0 12px; }
+  #main { --marge: 12px; }
+  .msg { padding: 2px var(--marge); }
+  .msg-row { gap: 11px; }
+  .msg-hover-time { width: 40px; }
+  .reply-ref { margin-left: 51px; }
+  .msg-content { font-size: 16px; }
+  .composer { padding: 0 8px 8px; }
+  .composer-box { border-radius: 22px; padding: 4px 6px; align-items: center; }
+  .composer-extras + .composer-box { border-radius: 22px; }
+  .composer-extras:not(:empty) + .composer-box { border-radius: 0 0 22px 22px; }
+  .composer-box textarea { min-width: 0; font-size: 16px; max-height: 140px; }
+  .composer-box textarea::placeholder { white-space: nowrap; }
+  .composer-box .icon-btn { width: 36px; height: 36px; flex-shrink: 0; }
+  .composer-box .plus-btn { width: 30px; height: 30px; margin: 3px 4px 3px 3px; }
+  .composer-box:has(textarea:not(:placeholder-shown)) > :is(.icon-btn[data-tip="Stickers"], .rec-wrap, .bm-slot) { display: none; }
+  .composer:has(textarea:not(:placeholder-shown), .pending-file) .m-envoyer { display: inline-flex; background: var(--accent); color: #fff; border-radius: 50%; margin-left: 4px; }
+  .fmt-bar { left: 0; right: 0; overflow-x: auto; }
+  .fmt-bar button { min-width: 38px; height: 34px; }
+  .typing { padding: 0 var(--marge); }
+  .att-file { max-width: 100%; }
+
+  /* Tenir un message appuyé : ses actions en bas de l'écran */
+  .msg:hover { background: none; }
+  .msg .msg-actions, .msg:hover .msg-actions { display: none; }
+  .msg.m-actif { background: var(--bg-hover); }
+  .msg.m-actif .msg-actions { display: flex; flex-direction: column; position: fixed; z-index: 60; inset: auto 0 0 0; padding: 10px 8px 14px; border-radius: 18px 18px 0 0; border: none; background: var(--bg-1); box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .55); animation: m-monte .16s ease-out; }
+  .msg-actions button { width: 100%; height: 50px; justify-content: flex-start; gap: 16px; padding: 0 14px; font-size: 16px; color: var(--text); }
+  .msg-actions button.danger { color: var(--red); }
+  .msg-actions button .ico { transform: scale(1.25); }
+  .msg-actions button::after { content: attr(data-nom); }
+  @keyframes m-monte { from { transform: translateY(40px); opacity: 0; } }
+
+  /* Membres et résultats de recherche : panneau à droite */
+  #members { position: absolute; z-index: 20; inset: 0 0 0 auto; width: 84%; max-width: 340px; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .55); animation: m-droite .16s ease-out; }
+  @keyframes m-droite { from { transform: translateX(60px); opacity: 0; } }
+  #members:not(.hidden) { display: block; }
+  .member { padding: 9px 8px; }
+
+  /* Amis */
+  #main > .main-head:has(.tab) { height: auto; min-height: 52px; flex-wrap: wrap; padding-bottom: 8px; }
+  .main-head:has(.tab)::after { display: none; }
+  .main-head:has(.tab) > .ico { height: 52px; }
+  .main-head:has(.tab) > h3 { flex: 1 1 calc(100% - 90px); line-height: 52px; }
+  .main-head .tab { margin-left: 0; padding: 8px 12px; background: var(--bg-3); white-space: nowrap; }
+  .main-head .tab.active { background: var(--accent); color: #fff; }
+  .main-head .tab.add { background: var(--green); }
+  .main-head:has(.tab) { padding-left: 10px; }
+  .main-head:has(.tab) > .ico { margin-left: 38px; }
+  .friends-body { padding: 8px 10px; }
+  .friend-actions .round-icon { width: 40px; height: 40px; }
+  .friend-row:not(:has(.ok)) .round-icon.danger { display: none; }
+  .add-row { flex-direction: column; padding: 8px; }
+
+  /* Vocal et appels */
+  .stage-grid { padding: 10px; }
+  .stage-controls { gap: 10px; padding: 10px 0 16px; flex-wrap: wrap; }
+  .tile-full { opacity: 1; }
+  .round-btn[data-tip="Partager l'écran"] { display: none; } /* Android ne le permet pas à une page */
+  .strip { height: 92px; justify-content: flex-start; }
+  .strip .tile { width: 150px; }
+  .stage.gaming { display: flex; flex-direction: column; }
+  .stage.gaming .game-area { flex: 1; margin: 8px; }
+  .stage.gaming .stage-grid { flex: none; height: 96px; }
+  .draw-game, .quiz-game, .chess-game { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; overflow-y: auto; }
+  .chess-board, .chess-player { width: 100%; }
+  .quiz-opts { grid-template-columns: minmax(0, 1fr); }
+  .call-toast { right: 12px; left: 12px; bottom: 12px; width: auto; }
+
+  /* Fenêtres et menus */
+  .modal, .modal.small, .modal.wide { width: calc(100vw - 20px); max-width: none; max-height: calc(100% - 20px); }
+  .modal-head { padding: 20px 40px 0; }
+  .modal-head h2 { font-size: 20px; }
+  .modal-body { padding: 16px; }
+  .modal-foot { padding: 12px 16px; flex-wrap: wrap; }
+  .input { font-size: 16px; }
+  .modal.settings, .modal.modview { width: 100vw; height: 100%; max-height: none; border-radius: 0; }
+  .settings-wrap { flex-direction: column; min-width: 0; width: 100%; }
+  .set-nav { width: 100%; flex: none; flex-direction: row; gap: 6px; padding: 10px 52px 10px 10px; overflow-x: auto; border-radius: 0; }
+  .set-nav .set-cat, .set-nav .menu-sep, .set-nav .set-version { display: none; }
+  .set-item { flex: none; padding: 10px 13px; background: var(--bg-3); white-space: nowrap; }
+  .set-item.active { background: var(--accent); color: #fff; }
+  .settings .modal-x { top: 9px; right: 6px; width: 40px; height: 40px; z-index: 3; background: var(--bg-1); }
+  .set-pane { padding: 18px 14px 30px; min-width: 0; }
+  .set-pane > * { max-width: 100%; }
+  .set-pane .row { flex-wrap: wrap; }
+  .account-card { flex-direction: column; padding: 14px; gap: 14px; }
+  .grid2, .roles-layout, .profile-edit, .mv-perms { grid-template-columns: minmax(0, 1fr); }
+  .profile-edit > :last-child { justify-self: center; max-width: 100%; }
+  .mv-side { width: 100%; }
+  .modal.modview .modal-body { flex-wrap: wrap; overflow-y: auto; }
+  .expr-row .input, .resp-row select, .resp-row .input { width: auto; flex: 1; min-width: 100px; }
+  .popover { max-width: calc(100vw - 16px); }
+  .popover > * { max-width: 100%; }
+  .menu button, .menu .menu-item { min-height: 44px; font-size: 15.5px; }
+  .pinned-panel { width: calc(100vw - 16px); }
+  .emoji-picker { width: calc(100vw - 16px); max-height: 60vh; }
+  .modal.lightbox img { max-width: calc(100vw - 20px); }
+  .link-media img, .link-media video { max-width: 100%; }
+  #toasts { bottom: 84px; width: calc(100vw - 24px); }
+  .toast { max-width: 100%; }
+  .tooltip { display: none !important; }
+
+  .auth-card { padding: 24px 18px; }
+  .fatal { padding: 30px 18px; }
+  .post-thumb { width: 62px; height: 62px; }
+  .forum { padding: 12px; }
+  .forum-bar { flex-wrap: wrap; }
+  .forum-search { flex: 1 1 100%; }
+  .forum-sort { flex: 1; }
+}

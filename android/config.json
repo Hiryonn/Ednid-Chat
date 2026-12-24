@@ -1,0 +1,1 @@
+{ "package": "com.ednidfactory.midcord", "nom": "Midcord", "fond": "#7c5cff", "barre": "body", "service": "appel", "permissions": ["RECORD_AUDIO", "CAMERA", "MODIFY_AUDIO_SETTINGS"] }
