@@ -16,7 +16,7 @@ const STREAM_QUALITY = {
 };
 
 class VoiceRoom {
-  constructor({ sb, roomId, userId, iceServers, audio, sinkId, volumes, outputVolume, onChange, denoise, localMutes, transmit, onSound, onGame, lowPower }) {
+  constructor({ sb, roomId, userId, iceServers, audio, sinkId, volumes, outputVolume, onChange, denoise, localMutes, transmit, onSound, lowPower }) {
     this.sb = sb;
     this.roomId = roomId;
     this.userId = userId;
@@ -36,7 +36,6 @@ class VoiceRoom {
     this.localMuted = new Set(localMutes || []); // personnes rendues muettes pour soi seulement
     this.transmit = transmit !== false; // appui pour parler : faux tant que la touche n'est pas enfoncée
     this.onSound = onSound || (() => {});  // soundboard
-    this.onGame = onGame || null;           // mini-jeux (games.js)
     this.lowPower = !!lowPower; // mode jeu : voix plus légère, moins de calculs quand Midcord est caché
     this._onVis = () => { if (this.lowPower) { this.restartMeter(); this.applyVideoPause(); } };
     document.addEventListener('visibilitychange', this._onVis);
@@ -76,7 +75,6 @@ class VoiceRoom {
       if (payload && payload.to === this.userId) this.onSignal(payload);
     });
     this.ch.on('broadcast', { event: 'sound' }, ({ payload }) => { if (payload) this.onSound(payload); });
-    this.ch.on('broadcast', { event: 'game' }, ({ payload }) => { if (payload && this.onGame) this.onGame(payload); });
     this.ch.on('presence', { event: 'sync' }, () => this.syncPeers());
 
     await new Promise((resolve, reject) => {
@@ -434,11 +432,6 @@ class VoiceRoom {
     this.transmit = on;
     for (const t of this.mic?.getAudioTracks() || []) t.enabled = !this.muted && on;
     if (!on) { this.lastVoice.delete(this.userId); this.speaking.delete(this.userId); this.emit(); }
-  }
-
-  /* Mini-jeux (games.js) : messages de partie pour tout le salon */
-  sendGame(payload) {
-    this.ch?.send({ type: 'broadcast', event: 'game', payload });
   }
 
   /* Soundboard : joue un son chez tout le monde dans le salon */

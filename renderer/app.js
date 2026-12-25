@@ -902,7 +902,6 @@ async function joinVoice({ roomId, serverId = null, channelId = null, threadId =
     localMutes: Object.keys(settings.localMutes || {}),
     transmit: !pttEnabled(),
     onSound: p => playBoardSound(p),
-    onGame: p => typeof onGameMessage === 'function' && onGameMessage(p),
     lowPower: typeof GM !== 'undefined' && GM.active,
     onChange: onVoiceChange,
   };

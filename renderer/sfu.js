@@ -8,7 +8,7 @@
  *
  *  Ce qui change : le son et l'image passent par LiveKit.
  *  Ce qui ne change pas : la présence (micro coupé, qui streame…), la
- *  soundboard et les mini-jeux restent sur le canal Supabase du salon ; le
+ *  soundboard restent sur le canal Supabase du salon ; le
  *  traitement du micro (suppression de bruit, appui pour parler), les volumes
  *  par personne, les streams à la demande et le mode jeu marchent pareil.
  *
@@ -51,7 +51,7 @@ class SfuVoiceRoom extends VoiceRoom {
 
   /* ------------------------------ Démarrage ------------------------------ */
   async start() {
-    await super.start(); // micro + traitement, canal Supabase (présence, soundboard, jeux)
+    await super.start(); // micro + traitement, canal Supabase (présence, soundboard)
     const LK = window.LivekitClient;
     const room = this.lk = new LK.Room({ adaptiveStream: false, dynacast: true, disconnectOnPageLeave: true });
     const E = LK.RoomEvent;

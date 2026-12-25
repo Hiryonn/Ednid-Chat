@@ -476,11 +476,6 @@ function renderStage() {
     grid._ro.observe(grid);
   }
   renderStageControls();
-  // Mini-jeux : la zone de jeu suit la scène (recréée si on revient dans le salon)
-  if (typeof gAskSync === 'function') {
-    gAskSync();
-    if (GS.cur && !GS.panelHidden && !stage.querySelector('.game-area')) renderGameArea();
-  }
 }
 
 /* Regarder / arrêter de regarder un stream */
@@ -521,9 +516,8 @@ function renderStageControls() {
     tip(h('button', { class: 'round-btn' + (deaf ? ' off' : ''), onclick: toggleDeafen }, icon(deaf ? 'headphonesOff' : 'headphones', 22)), deaf ? 'Réactiver le son' : 'Sourdine'),
     tip(h('button', { class: 'round-btn' + (r.cam ? ' active' : ''), onclick: toggleCamera, disabled: S.voice.connecting || S.camBusy }, icon(r.cam ? 'video' : 'videoOff', 22)), S.camBusy ? 'Un instant…' : r.cam ? 'Couper la caméra' : 'Activer la caméra'),
     tip(h('button', { class: 'round-btn' + (r.screen ? ' active' : ''), onclick: toggleScreen, disabled: S.voice.connecting }, icon('screen', 22)), r.screen ? 'Arrêter le partage' : "Partager l'écran"),
-    typeof gameStageButton === 'function' ? gameStageButton() : null,
     tip(h('button', { class: 'round-btn hangup', onclick: () => leaveVoice() }, icon('hangup', 22)), 'Quitter'));
-  // « Regarder avec » / « Écouter avec » des gens du salon (games.js)
+  // « Regarder avec » / « Écouter avec » des gens du salon (ensemble.js)
   const stage = bar.closest('.stage');
   stage?.querySelector('.stage-together')?.remove();
   const together = typeof stageActivityBar === 'function' ? stageActivityBar() : null;
